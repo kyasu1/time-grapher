@@ -398,7 +398,7 @@ endTickMarkers o s =
     List.map
         (\( value, column ) ->
             let
-                fill =
+                color =
                     if value > 0 then
                         redColor
 
@@ -417,7 +417,7 @@ endTickMarkers o s =
                         y0 =
                             Geometry.head + 3000
                     in
-                    triangle [ ( x, y0 ), ( x - 4, y0 + 6 ), ( x + 4, y0 + 6 ) ] fill
+                    endTickLine x y0 x (y0 + 6) color
 
                 Horizontal ->
                     let
@@ -427,9 +427,24 @@ endTickMarkers o s =
                         y =
                             Geometry.head + Geometry.side + column * s
                     in
-                    triangle [ ( x0, y ), ( x0 + 6, y - 4 ), ( x0 + 6, y + 4 ) ] fill
+                    endTickLine x0 y (x0 + 6) y color
         )
         Geometry.endTicks
+
+
+endTickLine : Float -> Float -> Float -> Float -> String -> Svg.Svg msg
+endTickLine x1 y1 x2 y2 color =
+    Svg.line
+        [ A.x1 (String.fromFloat x1)
+        , A.y1 (String.fromFloat y1)
+        , A.x2 (String.fromFloat x2)
+        , A.y2 (String.fromFloat y2)
+        , A.stroke color
+        , A.strokeWidth "1.5"
+        , A.strokeLinecap "butt"
+        , HAttr.attribute "data-end-tick" "true"
+        ]
+        []
 
 
 endTickLabels : Orientation -> Float -> List (Svg.Svg msg)

@@ -76,10 +76,6 @@ endTriSize =
     1.8
 
 
-endTriHalf : Float
-endTriHalf =
-    1.1
-
 
 labelGap : Float
 labelGap =
@@ -394,34 +390,32 @@ endTickMarkers layout =
                 ( x, y ) =
                     pointPos layout { beat = 3000, column = column }
 
-                fill =
-                    if value > 0 then
-                        redColor
-
-                    else if value < 0 then
-                        blueColor
-
-                    else
-                        blackColor
+                color =
+                    tickColor value
             in
             case layout.orientation of
                 Vertical ->
-                    triangle
-                        [ ( x, y )
-                        , ( x - endTriHalf, y + endTriSize )
-                        , ( x + endTriHalf, y + endTriSize )
-                        ]
-                        fill
+                    printEndTickLine x y x (y + endTriSize) color
 
                 Horizontal ->
-                    triangle
-                        [ ( x, y )
-                        , ( x + endTriSize, y - endTriHalf )
-                        , ( x + endTriSize, y + endTriHalf )
-                        ]
-                        fill
+                    printEndTickLine x y (x + endTriSize) y color
         )
         Geometry.endTicks
+
+
+printEndTickLine : Float -> Float -> Float -> Float -> String -> Svg.Svg msg
+printEndTickLine x1 y1 x2 y2 color =
+    Svg.line
+        [ A.x1 (String.fromFloat x1)
+        , A.y1 (String.fromFloat y1)
+        , A.x2 (String.fromFloat x2)
+        , A.y2 (String.fromFloat y2)
+        , A.stroke color
+        , A.strokeWidth "0.3"
+        , A.strokeLinecap "butt"
+        , HAttr.attribute "data-end-tick" "true"
+        ]
+        []
 
 
 sideOffset : Float

@@ -499,9 +499,9 @@ async function measureOverlaps(page: Page, selector: string, clone: boolean) {
       const textRects = Array.from(svg.querySelectorAll('text'))
         .filter((t) => (t.textContent ?? '').trim() !== '')
         .map((t) => ({ label: (t.textContent ?? '').trim(), rect: t.getBoundingClientRect() }));
-      const polygonRects = Array.from(svg.querySelectorAll('polygon')).map((p) =>
-        p.getBoundingClientRect(),
-      );
+      const polygonRects = Array.from(
+        svg.querySelectorAll('polygon, line[data-end-tick="true"]'),
+      ).map((p) => p.getBoundingClientRect());
       const intersects = (a: DOMRect, b: DOMRect) =>
         a.width > 0 &&
         b.width > 0 &&
@@ -512,7 +512,7 @@ async function measureOverlaps(page: Page, selector: string, clone: boolean) {
       const overlaps: string[] = [];
       for (const t of textRects) {
         for (const p of polygonRects) {
-          if (intersects(t.rect, p)) overlaps.push(`text/triangle: ${t.label}`);
+          if (intersects(t.rect, p)) overlaps.push(`text/mark: ${t.label}`);
         }
       }
       for (let i = 0; i < textRects.length; i++) {
@@ -545,7 +545,7 @@ async function measureOverlaps(page: Page, selector: string, clone: boolean) {
   );
 }
 
-test('画面・PNG・印刷の縦横で、文字と三角が重ならず、はみ出しもない', async ({ page }) => {
+test('画面・PNG・印刷の縦横で、文字と印が重ならず、はみ出しもない', async ({ page }) => {
   await openApp(page);
   await replay(page, fixture('rate_plus20.bin'));
   await expect
@@ -589,7 +589,7 @@ test('画面・PNG・印刷の縦横で、文字と三角が重ならず、は�
   }
 });
 
-test('印刷用SVGの文字サイズが基準以上で、三角が文字に合わせて大きい', async ({ page }) => {
+test('印刷用SVGの文字サイズが基準以上で、側面の三角が画面より大きい', async ({ page }) => {
   await openApp(page);
   await replay(page, fixture('rate_plus20.bin'));
   await expect
@@ -705,4 +705,202 @@ test('縦表示は＋が右・−が左で、終端目盛りは左から−7…0
   expect(positions.endPlus7).not.toBeNull();
   expect(positions.endMinus7!).toBeLessThan(positions.end0!);
   expect(positions.end0!).toBeLessThan(positions.endPlus7!);
+});
+
+
+test('終端の目盛りは15本の棒線で、位置・色・太さ・非重複が正しい', async ({ page }) => {
+  await openApp(page);
+  await replay(page, fixture('rate_plus20.bin'));
+  await expect
+    .poll(async () => (await page.locator('#graph').textContent()) ?? '')
+    .toContain('F=6.0');
+
+  const expectedTicks = () => {
+    const list: Array<{ column: number; color: string }> = [{ column: 192, color: '#000000' }];
+    for (let v = 1; v <= 7; v++) {
+      list.push({ column: 192 - 25 * v, color: '#c00000' });
+      list.push({ column: 192 + 25 * v, color: '#0000b3' });
+    }
+    return list;
+  };
+
+  const transformFor = (orientation: 'horizontal' | 'vertical', scale: number) =>
+    orientation === 'horizontal'
+      ? `matrix(0 ${scale} 1 0 56 80)`
+      : `matrix(${-scale} 0 0 1 ${32 + 384 * scale} 48)`;
+
+  for (const orientation of ['horizontal', 'vertical'] as const) {
+    for (const scale of [1, 0.5]) {
+      await page
+        .getByLabel(orientation === 'horizontal' ? '横' : '縦', { exact: true })
+        .check();
+      await page.getByLabel(scale === 1 ? '100' : '50', { exact: true }).check();
+      await expect
+        .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+        .toBe(transformFor(orientation, scale));
+
+      const result = await page.evaluate(
+        ({ orientation, scale }) => {
+          const svg = document.getElementById('graph') as unknown as SVGSVGElement;
+          const lines = Array.from(svg.querySelectorAll('line[data-end-tick="true"]'));
+          const parsedLines = lines.map((l) => ({
+            x1: Number(l.getAttribute('x1')),
+            y1: Number(l.getAttribute('y1')),
+            x2: Number(l.getAttribute('x2')),
+            y2: Number(l.getAttribute('y2')),
+            stroke: l.getAttribute('stroke'),
+            strokeWidth: Number(l.getAttribute('stroke-width')),
+          }));
+          const textRects = Array.from(svg.querySelectorAll('text'))
+            .filter((t) => (t.textContent ?? '').trim() !== '')
+            .map((t) => ({ label: (t.textContent ?? '').trim(), rect: t.getBoundingClientRect() }));
+          const lineRects = lines.map((l) => l.getBoundingClientRect());
+          const intersects = (a: DOMRect, b: DOMRect) =>
+            a.width > 0 &&
+            b.width > 0 &&
+            a.left < b.right - 0.01 &&
+            b.left < a.right - 0.01 &&
+            a.top < b.bottom - 0.01 &&
+            b.top < a.bottom - 0.01;
+          const lineLineOverlaps: string[] = [];
+          for (let i = 0; i < lineRects.length; i++) {
+            for (let j = i + 1; j < lineRects.length; j++) {
+              if (intersects(lineRects[i], lineRects[j])) {
+                lineLineOverlaps.push(`${i}/${j}`);
+              }
+            }
+          }
+          const lineTextOverlaps: string[] = [];
+          for (let i = 0; i < lineRects.length; i++) {
+            for (const t of textRects) {
+              if (intersects(lineRects[i], t.rect)) {
+                lineTextOverlaps.push(`${i}:${t.label}`);
+              }
+            }
+          }
+          return {
+            lineCount: lines.length,
+            polygonCount: svg.querySelectorAll('polygon').length,
+            lines: parsedLines,
+            lineLineOverlaps,
+            lineTextOverlaps,
+            orientation,
+            scale,
+          };
+        },
+        { orientation, scale },
+      );
+
+      expect(result.lineCount, `${orientation} ${scale}`).toBe(15);
+      expect(result.polygonCount, `${orientation} ${scale} side triangles`).toBe(42);
+      expect(result.lineLineOverlaps, `${orientation} ${scale}`).toEqual([]);
+      expect(result.lineTextOverlaps, `${orientation} ${scale}`).toEqual([]);
+
+      for (const expected of expectedTicks()) {
+        let found = false;
+        for (const line of result.lines) {
+          if (orientation === 'vertical') {
+            const x = 32 + (384 - expected.column) * scale;
+            const minX = Math.min(line.x1, line.x2);
+            const maxX = Math.max(line.x1, line.x2);
+            const minY = Math.min(line.y1, line.y2);
+            const maxY = Math.max(line.y1, line.y2);
+            if (
+              Math.abs(minX - x) < 0.01 &&
+              Math.abs(maxX - x) < 0.01 &&
+              Math.abs(minY - 3048) < 0.01 &&
+              Math.abs(maxY - 3054) < 0.01 &&
+              line.stroke === expected.color &&
+              Math.abs(line.strokeWidth - 1.5) < 0.01
+            ) {
+              found = true;
+              break;
+            }
+          } else {
+            const y = 80 + expected.column * scale;
+            const minX = Math.min(line.x1, line.x2);
+            const maxX = Math.max(line.x1, line.x2);
+            const minY = Math.min(line.y1, line.y2);
+            const maxY = Math.max(line.y1, line.y2);
+            if (
+              Math.abs(minX - 3056) < 0.01 &&
+              Math.abs(maxX - 3062) < 0.01 &&
+              Math.abs(minY - y) < 0.01 &&
+              Math.abs(maxY - y) < 0.01 &&
+              line.stroke === expected.color &&
+              Math.abs(line.strokeWidth - 1.5) < 0.01
+            ) {
+              found = true;
+              break;
+            }
+          }
+        }
+        expect(found, `${orientation} ${scale} column ${expected.column}`).toBe(true);
+      }
+    }
+  }
+
+  // 印刷用SVGも同じ仕様（長さ1.8mm、太さ0.3mm、15本）
+  for (const orientation of ['horizontal', 'vertical'] as const) {
+    await page.emulateMedia({ media: 'screen' });
+    await page
+      .getByLabel(orientation === 'horizontal' ? '横' : '縦', { exact: true })
+      .check();
+    await page.getByLabel('100', { exact: true }).check();
+    await expect
+      .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+      .toBe(
+        orientation === 'horizontal' ? 'matrix(0 1 1 0 56 80)' : 'matrix(-1 0 0 1 416 48)',
+      );
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('#print-graph')).toBeVisible();
+    const printResult = await page.evaluate((o) => {
+      const svg = document.getElementById('print-graph') as unknown as SVGSVGElement;
+      const lines = Array.from(svg.querySelectorAll('line[data-end-tick="true"]'));
+      const parsed = lines.map((l) => ({
+        x1: Number(l.getAttribute('x1')),
+        y1: Number(l.getAttribute('y1')),
+        x2: Number(l.getAttribute('x2')),
+        y2: Number(l.getAttribute('y2')),
+        stroke: l.getAttribute('stroke'),
+        strokeWidth: Number(l.getAttribute('stroke-width')),
+      }));
+      return {
+        lineCount: lines.length,
+        polygonCount: svg.querySelectorAll('polygon').length,
+        lines: parsed,
+        orientation: o,
+      };
+    }, orientation);
+    expect(printResult.lineCount, `${orientation} print`).toBe(15);
+    expect(printResult.polygonCount, `${orientation} print side triangles`).toBe(42);
+    for (const line of printResult.lines) {
+      expect(Math.abs(line.strokeWidth - 0.3), `${orientation} print width`).toBeLessThan(0.01);
+      const length =
+        orientation === 'vertical' ? Math.abs(line.y2 - line.y1) : Math.abs(line.x2 - line.x1);
+      expect(Math.abs(length - 1.8), `${orientation} print length`).toBeLessThan(0.01);
+      expect(['#c00000', '#0000b3', '#000000']).toContain(line.stroke!);
+    }
+    // 列位置の間隔は 25 * unit。0の位置を基準に左右対称かつ等間隔であること。
+    if (orientation === 'vertical') {
+      const xs = printResult.lines.map((l) => l.x1).sort((a, b) => a - b);
+      const unitApprox = (xs[xs.length - 1] - xs[0]) / 350;
+      for (let col = 17; col <= 367; col += 25) {
+        const expected = xs[0] + (367 - col) * unitApprox;
+        expect(xs.some((x) => Math.abs(x - expected) < 0.02), `print vertical col ${col}`).toBe(
+          true,
+        );
+      }
+    } else {
+      const ys = printResult.lines.map((l) => l.y1).sort((a, b) => a - b);
+      const unitApprox = (ys[ys.length - 1] - ys[0]) / 350;
+      for (let col = 17; col <= 367; col += 25) {
+        const expected = ys[0] + (col - 17) * unitApprox;
+        expect(ys.some((y) => Math.abs(y - expected) < 0.02), `print horizontal col ${col}`).toBe(
+          true,
+        );
+      }
+    }
+    await page.emulateMedia({ media: 'screen' });
+  }
 });
