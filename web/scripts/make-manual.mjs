@@ -337,7 +337,12 @@ async function createRateLine(page) {
   );
 }
 
+async function parkMouse(page) {
+  await page.mouse.move(1, 1);
+}
+
 async function screenshotElement(page, selector, filename) {
+  await parkMouse(page);
   await page.locator(selector).first().screenshot({
     path: join(imagesDir, filename),
     animations: 'disabled',
@@ -345,6 +350,7 @@ async function screenshotElement(page, selector, filename) {
 }
 
 async function screenshotElementContent(page, selector, filename) {
+  await parkMouse(page);
   const locator = page.locator(selector).first();
   const box = await locator.boundingBox();
   if (!box) throw new Error(`element not found: ${selector}`);
@@ -370,6 +376,7 @@ async function screenshotElementContent(page, selector, filename) {
 }
 
 async function screenshotRunBand(page, filename) {
+  await parkMouse(page);
   const run = await page.locator('#run').boundingBox();
   const progress = await page.locator('#progress').boundingBox();
   if (!run || !progress) throw new Error('run band not found');
@@ -473,6 +480,7 @@ async function captureCompletedScreens(browser, baseUrl, completedStream) {
   await setTitle(page, '時計 A');
   await createRateLine(page);
 
+  await parkMouse(page);
   await page.screenshot({
     path: join(imagesDir, 'overview.png'),
     fullPage: true,
@@ -488,6 +496,7 @@ async function captureCompletedScreens(browser, baseUrl, completedStream) {
   const rawBox = await page.locator('#raw-data').boundingBox();
   const replayLabelBox = await page.locator('#raw-data .replay-label span').boundingBox();
   if (!rawBox || !replayLabelBox) throw new Error('raw data panel not found');
+  await parkMouse(page);
   await page.screenshot({
     path: join(imagesDir, 'raw-data.png'),
     clip: {
@@ -508,6 +517,7 @@ async function captureCompletedScreens(browser, baseUrl, completedStream) {
   });
   const paper = await page.locator('#graph-scroll').boundingBox();
   if (!paper) throw new Error('paper not found');
+  await parkMouse(page);
   await page.screenshot({
     path: join(imagesDir, 'graph-rate-line.png'),
     clip: { x: paper.x, y: paper.y + 55, width: 700, height: 441 },
@@ -515,6 +525,7 @@ async function captureCompletedScreens(browser, baseUrl, completedStream) {
   });
 
   await page.emulateMedia({ media: 'print' });
+  await parkMouse(page);
   await page.locator('#print-graph').screenshot({
     path: join(imagesDir, 'print-sample.png'),
     animations: 'disabled',
@@ -535,6 +546,7 @@ async function captureCompletedScreens(browser, baseUrl, completedStream) {
   });
   const hPaper = await graph.page.locator('#graph-scroll').boundingBox();
   if (!hPaper) throw new Error('horizontal paper not found');
+  await parkMouse(graph.page);
   await graph.page.screenshot({
     path: join(imagesDir, 'graph-horizontal.png'),
     clip: { x: hPaper.x, y: hPaper.y, width: 720, height: 496 },
@@ -559,6 +571,7 @@ async function captureCompletedScreens(browser, baseUrl, completedStream) {
   });
   const vPaper = await graph.page.locator('#graph-scroll').boundingBox();
   if (!vPaper) throw new Error('vertical paper not found');
+  await parkMouse(graph.page);
   await graph.page.screenshot({
     path: join(imagesDir, 'graph-vertical.png'),
     clip: { x: vPaper.x, y: vPaper.y, width: 448, height: 500 },

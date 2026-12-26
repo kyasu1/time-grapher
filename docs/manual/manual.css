@@ -96,6 +96,12 @@ strong {
   font-weight: 700;
 }
 
+a {
+  color: #1c3767;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .small,
 .caption,
 .note {
@@ -249,6 +255,28 @@ strong {
   font-weight: 700;
   line-height: 1;
   z-index: 2;
+  transform: translate(-50%, -50%);
+}
+
+.leader-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.leader-lines .halo {
+  stroke: #ffffff;
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+
+.leader-lines .line {
+  stroke: #17212d;
+  stroke-width: 5;
+  stroke-linecap: round;
 }
 
 .legend {
@@ -359,31 +387,39 @@ strong {
 
 .table.compact {
   font-size: 9pt;
-  line-height: 1.35;
+  line-height: 1.3;
 }
 
 .table.compact th,
 .table.compact td {
-  padding: 0.55mm 1.4mm;
+  padding: 0.35mm 1.4mm;
+}
+
+.page:last-child h3 {
+  margin-top: 2mm;
 }
 
 .conn-table img {
   display: block;
-  width: 38mm;
-  height: auto;
+  height: 5.8mm;
+  width: auto;
+}
+
+.conn-table img.unsupported {
+  height: 6.5mm;
 }
 
 .conn-table td:first-child {
-  width: 42mm;
+  width: 43mm;
 }
 
 .conn-table th,
 .conn-table td {
-  padding: 1mm 1.6mm;
+  padding: 0.9mm 1.6mm;
 }
 
 .run-state {
-  margin: 0 0 1mm;
+  margin: 0 0 0.8mm;
   break-inside: avoid;
 }
 
@@ -441,7 +477,7 @@ strong {
 
 .quick {
   border: 1.5pt solid #1c3767;
-  padding: 3mm;
+  padding: 2.5mm;
   margin: 2mm 0;
   break-inside: avoid;
 }
@@ -494,49 +530,88 @@ strong {
   flex: none;
 }
 
-.print-pos {
+.print-pos-group {
+  margin: 1.5mm 0;
+}
+
+.print-pos-label {
+  font-size: 9pt;
+  font-weight: 700;
+  color: #1c3767;
+  margin: 1mm 0 0.5mm;
+}
+
+.print-pos-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 2mm;
-  margin: 2mm 0;
+  margin-bottom: 1mm;
 }
 
 .pos-box {
   border: 0.5pt solid #b4bfc9;
-  padding: 1.5mm;
+  padding: 1mm;
   text-align: center;
   font-size: 9pt;
-  line-height: 1.35;
+  line-height: 1.3;
 }
 
-.pos-box .sheet {
+.page-shape {
   position: relative;
-  height: 18mm;
+  margin: 0 auto 1mm;
   border: 0.5pt solid #1c3767;
-  margin-bottom: 1mm;
   background: #ffffff;
 }
 
-.pos-box .sheet i {
+.page-shape.landscape {
+  width: 20mm;
+  aspect-ratio: 297 / 210;
+}
+
+.page-shape.portrait {
+  width: 10mm;
+  aspect-ratio: 210 / 297;
+}
+
+.page-shape .graph {
   position: absolute;
-  width: 35%;
-  height: 35%;
   background: #1c3767;
 }
 
-.pos-box .sheet i.left {
-  left: 0;
+.page-shape.landscape .graph {
+  width: 93.3%;
+  height: 27%;
+  left: 3.35%;
+}
+
+.page-shape.landscape .graph.top {
+  top: 1.6%;
+}
+
+.page-shape.landscape .graph.middle {
+  top: 31.7%;
+}
+
+.page-shape.landscape .graph.bottom {
+  top: 61.9%;
+}
+
+.page-shape.portrait .graph {
+  width: 29.5%;
+  height: 90.9%;
   top: 0;
 }
 
-.pos-box .sheet i.center {
-  left: 32.5%;
-  top: 32.5%;
+.page-shape.portrait .graph.left {
+  left: 0.3%;
 }
 
-.pos-box .sheet i.right {
-  right: 0;
-  bottom: 0;
+.page-shape.portrait .graph.center {
+  left: 35.2%;
+}
+
+.page-shape.portrait .graph.right {
+  left: 60.6%;
 }
 
 .steps {

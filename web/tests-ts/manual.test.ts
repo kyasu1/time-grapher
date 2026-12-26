@@ -26,7 +26,13 @@ describe('取扱説明書', () => {
     const html = readFileSync(join(manualDir, 'index.html'), 'utf8');
     const css = readFileSync(join(manualDir, 'manual.css'), 'utf8');
     expect(html).not.toMatch(/<script\b/i);
-    expect(html).not.toMatch(/(?:src|href)\s*=\s*["']https?:/i);
+    const externalRefs = [
+      ...html.matchAll(
+        /<([a-z0-9-]+)\b[^>]*(?:src|href)\s*=\s*["'](https?:[^"']+)["'][^>]*>/gi,
+      ),
+    ].map((match) => ({ tag: match[1].toLowerCase(), url: match[2] }));
+    expect(externalRefs.length).toBeGreaterThanOrEqual(3);
+    expect(externalRefs.every((ref) => ref.tag === 'a')).toBe(true);
     expect(css).not.toMatch(/@import\b/i);
     expect(css).not.toMatch(/url\(\s*["']?https?:/i);
     const pdf = join(manualDir, 'time-grapher-manual.pdf');

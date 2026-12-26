@@ -56,6 +56,8 @@ npm run fixture
 
 画面の見方、測定手順、印刷、困ったときの対処は、印刷用の取扱説明書 `docs/manual/time-grapher-manual.pdf`（原稿は `docs/manual/index.html`）を参照してください。
 
+WT-2000の開発元はトゥロッシュ（https://www.troche.com/）です。このアプリの開発元ではありません。
+
 ## 注意
 
 - 2026-12-26に、WT-2000の実機とデスクトップ版 Chrome で測定できることを確認しました。
