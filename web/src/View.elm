@@ -498,7 +498,12 @@ timeoutView : Phase -> List (Html.Html Msg)
 timeoutView phase =
     case phase of
         Ended TimedOut ->
-            [ Html.p [ Attr.id "timeout-message", Attr.class "note warn" ]
+            [ Html.p
+                [ Attr.id "timeout-message"
+                , Attr.class "note warn"
+                , Attr.attribute "role" "status"
+                , Attr.attribute "aria-live" "polite"
+                ]
                 [ Html.text "最大測定時間を超えたため、測定を終了しました。WT-2000が測定中の場合は、緑ボタンと青ボタンを同時に押して停止してください。" ]
             ]
 
@@ -509,7 +514,12 @@ timeoutView phase =
 noBeatsView : Bool -> List (Html.Html Msg)
 noBeatsView noBeats =
     if noBeats then
-        [ Html.p [ Attr.id "no-beats-message", Attr.class "note err" ]
+        [ Html.p
+            [ Attr.id "no-beats-message"
+            , Attr.class "note err"
+            , Attr.attribute "role" "status"
+            , Attr.attribute "aria-live" "polite"
+            ]
             [ Html.text "時計の音を検出できませんでした。時計の位置と感度つまみを確認してください" ]
         ]
 

@@ -538,6 +538,7 @@ test('実機データを再生して行数・条件・打点なしを確認で�
   await expect(page.locator('#no-beats-message')).toHaveText(
     '時計の音を検出できませんでした。時計の位置と感度つまみを確認してください',
   );
+  await expect(page.locator('#no-beats-message')).toHaveAttribute('aria-live', 'polite');
   await expect(page.locator('#point-count')).toHaveText('8 / 3,000 打点');
 
   await page.locator('input[type="file"]').setInputFiles(capture('03-watch-removed.bin'));
@@ -1828,6 +1829,7 @@ test('時間切れで終了しましたと帯・進み具合が変わる', async
     progressColor: 'rgb(176, 20, 58)',
   });
   await expect(page.locator('#timeout-message')).toBeVisible();
+  await expect(page.locator('#timeout-message')).toHaveAttribute('aria-live', 'polite');
 });
 
 test('再接続は接続だけを行い、待機しない', async ({ page }) => {
