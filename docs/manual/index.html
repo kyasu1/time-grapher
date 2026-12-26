@@ -118,8 +118,8 @@
             <line class="line" x1="1152" y1="352" x2="1000" y2="480"></line>
             <line class="halo" x1="48" y1="704" x2="150" y2="575"></line>
             <line class="line" x1="48" y1="704" x2="150" y2="575"></line>
-            <line class="halo" x1="752" y1="800" x2="1050" y2="900"></line>
-            <line class="line" x1="752" y1="800" x2="1050" y2="900"></line>
+            <line class="halo" x1="752" y1="800" x2="830" y2="960"></line>
+            <line class="line" x1="752" y1="800" x2="830" y2="960"></line>
             <line class="halo" x1="1488" y1="800" x2="1240" y2="1040"></line>
             <line class="line" x1="1488" y1="800" x2="1240" y2="1040"></line>
           </svg>
@@ -155,21 +155,21 @@
     <div class="photo-frame">
       <img src="images/overview.png" alt="Time Grapherの画面全体">
       <svg class="leader-lines" viewBox="0 0 1440 1005" aria-hidden="true">
-        <line class="halo" x1="792" y1="90" x2="792" y2="136"></line>
-        <line class="line" x1="792" y1="90" x2="792" y2="136"></line>
-        <line class="halo" x1="1325" y1="166" x2="1123" y2="166"></line>
-        <line class="line" x1="1325" y1="166" x2="1123" y2="166"></line>
+        <line class="halo" x1="792" y1="90" x2="792" y2="144"></line>
+        <line class="line" x1="792" y1="90" x2="792" y2="144"></line>
+        <line class="halo" x1="1325" y1="220" x2="1060" y2="220"></line>
+        <line class="line" x1="1325" y1="220" x2="1060" y2="220"></line>
         <line class="halo" x1="230" y1="965" x2="126" y2="816"></line>
         <line class="line" x1="230" y1="965" x2="126" y2="816"></line>
-        <line class="halo" x1="504" y1="884" x2="500" y2="760"></line>
-        <line class="line" x1="504" y1="884" x2="500" y2="760"></line>
-        <line class="halo" x1="1382" y1="904" x2="1200" y2="820"></line>
-        <line class="line" x1="1382" y1="904" x2="1200" y2="820"></line>
+        <line class="halo" x1="504" y1="884" x2="500" y2="826"></line>
+        <line class="line" x1="504" y1="884" x2="500" y2="826"></line>
+        <line class="halo" x1="1382" y1="904" x2="1080" y2="907"></line>
+        <line class="line" x1="1382" y1="904" x2="1080" y2="907"></line>
       </svg>
       <span class="marker" style="left:50%;top:2.5%">1</span>
       <span class="marker" style="left:45%;top:9%">2</span>
       <span class="marker" style="left:55%;top:9%">3</span>
-      <span class="marker" style="left:92%;top:16.5%">4</span>
+      <span class="marker" style="left:92%;top:21.9%">4</span>
       <span class="marker" style="left:50%;top:30%">5</span>
       <span class="marker" style="left:16%;top:96%">6</span>
       <span class="marker" style="left:35%;top:88%">7</span>
@@ -283,7 +283,7 @@
   <p>グラフは記録紙です。点の並びから日差を読み取ります。</p>
   <figure class="figure" style="width:145mm">
     <img src="images/graph-horizontal.png" alt="横表示のグラフ。点が上端から下端へ折り返している">
-    <figcaption>横表示。右へ進むにつれて上へ向かう線が＋（進み）、下へ向かう線が－（遅れ）です。点が上端または下端に達すると、反対の端から続きます（図の左側で上端から下端へ移っています）。上下の目盛り（＋14〜＋10、−14〜−10）は、中央から始まった点が端に届く位置の目安です。</figcaption>
+    <figcaption>横表示。右へ進むにつれて上へ向かう線が＋（進み）、下へ向かう線が－（遅れ）です。測定の始めに中央から出た線が、図の左の外から続いて上端に届き、反対の端（下端）から続きます。上下の目盛り（＋14〜＋10、−14〜−10）は、中央から始まった点が端に届く位置の目安です。</figcaption>
   </figure>
   <div class="grid-2" style="grid-template-columns:88mm 1fr;gap:5mm;align-items:start">
     <figure class="figure" style="width:88mm">
@@ -292,7 +292,7 @@
     </figure>
     <div>
       <h3>日差の目盛りの使い方</h3>
-      <p>図では、中央から始まった線が＋13と＋14の間で上端に届くので、日差は約＋13秒です。7ページの測定線の +13.0 と合います。</p>
+      <p>図では、測定の始めに中央から出た線が（図の左の外から続いて）＋13と＋14の間で上端に届くので、日差は約＋13秒です。7ページの測定線の +13.0 と合います。</p>
       <p>片振りのある時計では、線が2本に分かれて出ることがあります（メーカーの取扱説明書）。</p>
     </div>
   </div>
@@ -413,7 +413,7 @@
       <tr><td>Ctrl+S（macOSは Command+S）</td><td>保存欄を開く</td></tr>
       <tr><td>Ctrl+P（macOSは Command+P）</td><td>印刷</td></tr>
       <tr><td>Ctrl+C（macOSは Command+C）</td><td>コピー。入力欄で文字を入力しているときや文字を選択中は通常のコピー</td></tr>
-      <tr><td>行がないときの Ctrl+S と Ctrl+P</td><td>何もしない</td></tr>
+      <tr><td>グラフがないときの Ctrl+S と Ctrl+P</td><td>何もしない</td></tr>
     </tbody>
   </table>
 
