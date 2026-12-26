@@ -1,0 +1,93 @@
+module Types exposing
+    ( Connection(..)
+    , Phase(..)
+    , Warning
+    , Row
+    , Measurement
+    , Point
+    , RateLine
+    , Event(..)
+    , Orientation(..)
+    , PrintPosition(..)
+    , Settings
+    )
+
+import Array exposing (Array)
+
+
+type Connection
+    = Unsupported
+    | Disconnected
+    | Connecting
+    | Connected
+    | Disconnecting
+
+
+type Phase
+    = Waiting
+    | Measuring
+    | Finished
+    | Interrupted
+
+
+type alias Warning =
+    { code : String
+    , count : Int
+    }
+
+
+type alias Row =
+    { index : Int
+    , path : String
+    }
+
+
+type alias Measurement =
+    { phase : Phase
+    , rows : Array Row
+    , condition : String
+    , warnings : List Warning
+    }
+
+
+type alias Point =
+    { beat : Float
+    , column : Float
+    }
+
+
+type alias RateLine =
+    { id : Int
+    , start : Point
+    , end : Point
+    }
+
+
+type Event
+    = RowReceived (List Int)
+    | TextLine (List Int)
+    | ProtocolWarning Warning
+
+
+type Orientation
+    = Horizontal
+    | Vertical
+
+
+type PrintPosition
+    = LeftOrTop
+    | Center
+    | RightOrBottom
+
+
+type alias Settings =
+    { version : Int
+    , orientation : Orientation
+    , scale : Float
+    , autoScroll : Bool
+    , showTicks : Bool
+    , showRateLines : Bool
+    , notifyFinish : Bool
+    , printPosition : PrintPosition
+    , autoConnect : Bool
+    }

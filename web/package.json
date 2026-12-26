@@ -1,0 +1,43 @@
+{
+  "name": "time-grapher-web",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "elm-test && vitest run",
+    "build": "vite build",
+    "dev": "vite",
+    "preview": "vite preview",
+    "test:elm": "elm-test",
+    "test:ts": "vitest run",
+    "check": "tsc --noEmit && elm make --optimize --output=/dev/null src/Main.elm",
+    "fixture": "node scripts/make-fixture.mjs",
+    "e2e": "playwright test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "private": "true",
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/w3c-web-serial": "^1.0.9",
+    "elm": "^0.19.3-0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-elm": "^4.1.1",
+    "vite-plugin-pwa": "^2.0.0"
+  },
+  "allowScripts": {
+    "elm@0.19.3-0": true
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "elm-test": "^0.19.3-0",
+    "vitest": "^5.1.2"
+  }
+}

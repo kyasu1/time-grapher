@@ -1,0 +1,10 @@
+@import "tailwindcss";
+
+@page {
+  margin: 10mm;
+}
+
+@media print {
+  .screen-only { display: none !important; }
+  .print-only { display: block !important; }
+}
