@@ -15,6 +15,7 @@ module Geometry exposing
     , endTicks
     , rowPoints
     , rowPath
+    , widenRowPath
     , bitSet
     )
 
@@ -235,6 +236,79 @@ rowPath rowIndex bytes =
         )
         (List.range 0 7)
     |> String.join ""
+
+
+{-| 各行の矩形の幅・高さを、指定した論理サイズ以上に広げる。
+縮小時や印刷で1画素未満になって点が消えるのを防ぐ。
+幅・高さとも1以下なら何もしない（1倍のpathは変えない）。 -}
+widenRowPath : Float -> Float -> String -> String
+widenRowPath minWidth minHeight path =
+    if (minWidth <= 1 && minHeight <= 1) || String.isEmpty path then
+        path
+
+    else
+        String.split "M" path
+            |> List.filter (not << String.isEmpty)
+            |> List.map (widenPathSegment minWidth minHeight)
+            |> String.join ""
+
+
+widenPathSegment : Float -> Float -> String -> String
+widenPathSegment minWidth minHeight segment =
+    case String.split "h" segment of
+        first :: second :: _ ->
+            let
+                widthText =
+                    case String.split "v" second of
+                        widthPart :: _ ->
+                            widthPart
+
+                        [] ->
+                            ""
+            in
+            case String.toFloat widthText of
+                Just width ->
+                    let
+                        widenWidth =
+                            width < minWidth
+
+                        widenHeight =
+                            minHeight > 1
+                    in
+                    if not widenWidth && not widenHeight then
+                        "M" ++ segment
+
+                    else
+                        let
+                            widenedWidth =
+                                if widenWidth then
+                                    String.fromFloat minWidth
+
+                                else
+                                    widthText
+
+                            widenedHeight =
+                                if widenHeight then
+                                    String.fromFloat minHeight
+
+                                else
+                                    "1"
+                        in
+                        "M"
+                            ++ first
+                            ++ "h"
+                            ++ widenedWidth
+                            ++ "v"
+                            ++ widenedHeight
+                            ++ "h-"
+                            ++ widenedWidth
+                            ++ "z"
+
+                Nothing ->
+                    "M" ++ segment
+
+        _ ->
+            "M" ++ segment
 
 
 runs : List Int -> List ( Int, Int )

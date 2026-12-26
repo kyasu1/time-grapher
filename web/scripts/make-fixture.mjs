@@ -45,9 +45,8 @@ const BETWEEN = [0x1b, 0x40];
 const END_PREFIX = [0x1d, 0x2f, 0x00, 0x1b, 0x40];
 const END_SUFFIX = [0x00, 0x0a];
 
-function telegram({ rates, rows, textBytes, end = true }) {
+function telegramFromImages(images, { textBytes, end = true }) {
   const bytes = [...START];
-  const images = buildRows(rates, rows);
   images.forEach((image, i) => {
     if (i > 0) bytes.push(...BETWEEN);
     bytes.push(...rowBytes(image));
@@ -56,6 +55,24 @@ function telegram({ rates, rows, textBytes, end = true }) {
     bytes.push(...END_PREFIX, ...textBytes, ...END_SUFFIX);
   }
   return Uint8Array.from(bytes);
+}
+
+function telegram({ rates, rows, textBytes, end = true }) {
+  return telegramFromImages(buildRows(rates, rows), { textBytes, end });
+}
+
+// column 0〜383 に1点ずつ、互いに離した beat (7打点間隔) に置く。
+function buildIsolatedColumns() {
+  const spacing = 7;
+  const rows = Math.ceil((384 * spacing) / 8);
+  const images = Array.from({ length: rows }, () => new Uint8Array(384));
+  for (let col = 0; col < 384; col++) {
+    const beat = col * spacing;
+    const row = Math.floor(beat / 8);
+    const bit = beat % 8;
+    images[row][col] |= 0x80 >> bit;
+  }
+  return images;
 }
 
 const defaultText = ascii(' No.12/26_13:00:00_+25C3  F=6.0');
@@ -75,6 +92,7 @@ const fixtures = {
   'full375.bin': telegram({ rates: 0, rows: 375, textBytes: defaultText }),
   'no_trailer.bin': telegram({ rates: 0, rows: 10, textBytes: defaultText, end: false }),
   'japanese.bin': telegram({ rates: 0, rows: 10, textBytes: japaneseText }),
+  'isolated_columns.bin': telegramFromImages(buildIsolatedColumns(), { textBytes: defaultText }),
   'two_measurements.bin': Uint8Array.from([
     ...telegram({ rates: 0, rows: 5, textBytes: ascii(' No.01/01_00:00:00_+20C0  F=5.0') }),
     ...telegram({ rates: 0, rows: 5, textBytes: ascii(' No.01/01_00:01:00_+21C0  F=5.0') }),

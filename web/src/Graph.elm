@@ -575,17 +575,17 @@ pointsLayer o s m =
                 |> List.map
                     (\row ->
                         ( String.fromInt row.index
-                        , Lazy.lazy2 rowPathNode row.index row.path
+                        , Lazy.lazy3 rowPathNode (1 / s) row.index row.path
                         )
                     )
             )
         ]
 
 
-rowPathNode : Int -> String -> Svg.Svg msg
-rowPathNode _ path =
+rowPathNode : Float -> Int -> String -> Svg.Svg msg
+rowPathNode minWidth _ path =
     Svg.path
-        [ A.d path
+        [ A.d (Geometry.widenRowPath minWidth 1.0 path)
         , A.fill blackColor
         , A.stroke "none"
         ]

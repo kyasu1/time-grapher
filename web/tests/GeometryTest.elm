@@ -128,6 +128,17 @@ suite =
                 Expect.equal
                     [ ( 0, 192 ), ( 1, 167 ), ( -1, 217 ), ( 7, 17 ), ( -7, 367 ) ]
                     (List.filter (\( v, _ ) -> v == 0 || v == 1 || v == -1 || v == 7 || v == -7) Geometry.endTicks)
+        , Test.test "縮小時は短軸方向の幅を最小幅まで広げ、1倍では変えない" <|
+            \_ ->
+                let
+                    base =
+                        "M0 0h1v1h-1zM2 3h2v1h-2z"
+                in
+                Expect.equal
+                    ( "M0 0h2v1h-2zM2 3h2v1h-2z", base )
+                    ( Geometry.widenRowPath 2.0 1.0 base
+                    , Geometry.widenRowPath 1.0 1.0 base
+                    )
         , Test.test "rowPath は黒点を含み、短軸方向の連続点をまとめる" <|
             \_ ->
                 Expect.equal

@@ -1190,3 +1190,174 @@ test('終端の数字は符号なしで、側面の終端に＋−記号が1つ�
     await page.getByLabel('目盛り', { exact: true }).check();
   }
 });
+
+
+test('孤立した点は縦横・倍率50/70/100%・dpr1/2ですべて描かれる', async ({ page }) => {
+  await openApp(page);
+  await replay(page, fixture('isolated_columns.bin'));
+  await expect(page.locator('#point-count')).toHaveText('2,688 / 3,000 打点');
+
+  const transformFor = (orientation: 'horizontal' | 'vertical', scale: number) =>
+    orientation === 'horizontal'
+      ? `matrix(0 ${scale} 1 0 56 80)`
+      : `matrix(${-scale} 0 0 1 ${32 + 384 * scale} 48)`;
+
+  for (const orientation of ['horizontal', 'vertical'] as const) {
+    await page
+      .getByLabel(orientation === 'horizontal' ? '横' : '縦', { exact: true })
+      .check();
+    for (const scaleLabel of ['100', '70', '50'] as const) {
+      const scale = Number(scaleLabel) / 100;
+      await page.getByLabel(scaleLabel, { exact: true }).check();
+      await expect
+        .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+        .toBe(transformFor(orientation, scale));
+      for (const dpr of [1, 2]) {
+        const result = await page.evaluate(
+          async ({ orientation, scale, dpr }) => {
+            const svg = document.getElementById('graph') as unknown as SVGSVGElement;
+            const xml = new XMLSerializer().serializeToString(svg);
+            const url = URL.createObjectURL(
+              new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }),
+            );
+            const img = new Image();
+            await new Promise<void>((resolve, reject) => {
+              img.onload = () => resolve();
+              img.onerror = () => reject(new Error('svg image load failed'));
+              img.src = url;
+            });
+            URL.revokeObjectURL(url);
+            const cssW = Number(svg.getAttribute('width'));
+            const cssH = Number(svg.getAttribute('height'));
+            const w = Math.round(cssW * dpr);
+            const h = Math.round(cssH * dpr);
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            if (!ctx) return { error: 'ctx missing', missing: [] as number[] };
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            const data = ctx.getImageData(0, 0, w, h).data;
+            const missing: number[] = [];
+            const r = Math.ceil(1.5 * dpr);
+            for (let col = 0; col < 384; col++) {
+              const beat = col * 7;
+              const px =
+                orientation === 'horizontal'
+                  ? (56 + beat) * dpr
+                  : (32 + (384 - col) * scale) * dpr;
+              const py =
+                orientation === 'horizontal'
+                  ? (80 + col * scale) * dpr
+                  : (48 + beat) * dpr;
+              let found = false;
+              for (let dy = -r; dy <= r && !found; dy++) {
+                for (let dx = -r; dx <= r; dx++) {
+                  const x = Math.round(px + dx);
+                  const y = Math.round(py + dy);
+                  if (x < 0 || y < 0 || x >= w || y >= h) continue;
+                  const i = (y * w + x) * 4;
+                  const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+                  if (lum < 128) {
+                    found = true;
+                    break;
+                  }
+                }
+              }
+              if (!found) missing.push(col);
+            }
+            return { w, h, missing };
+          },
+          { orientation, scale, dpr },
+        );
+        expect(result.missing, `${orientation} ${scaleLabel}% dpr${dpr}`).toEqual([]);
+      }
+    }
+  }
+});
+
+test('印刷用SVGは300dpiで孤立した点が縦横ともすべて描かれる', async ({ page }) => {
+  await openApp(page);
+  await replay(page, fixture('isolated_columns.bin'));
+  await expect(page.locator('#point-count')).toHaveText('2,688 / 3,000 打点');
+
+  const transformFor = (orientation: 'horizontal' | 'vertical') =>
+    orientation === 'horizontal' ? 'matrix(0 1 1 0 56 80)' : 'matrix(-1 0 0 1 416 48)';
+
+  for (const orientation of ['horizontal', 'vertical'] as const) {
+    await page
+      .getByLabel(orientation === 'horizontal' ? '横' : '縦', { exact: true })
+      .check();
+    await expect
+      .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+      .toBe(transformFor(orientation));
+    const result = await page.evaluate(async (o) => {
+      const svg = document.getElementById('print-graph') as unknown as SVGSVGElement;
+      const widthMm = parseFloat(svg.getAttribute('width') ?? '0');
+      const heightMm = parseFloat(svg.getAttribute('height') ?? '0');
+      const dpi = 300;
+      const pxPerMm = dpi / 25.4;
+      const w = Math.round(widthMm * pxPerMm);
+      const h = Math.round(heightMm * pxPerMm);
+      const viewBox = (svg.getAttribute('viewBox') ?? '').split(/\s+/).map(Number);
+      const copy = svg.cloneNode(true) as SVGSVGElement;
+      copy.setAttribute('width', String(w));
+      copy.setAttribute('height', String(h));
+      copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      const xml = new XMLSerializer().serializeToString(copy);
+      const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }));
+      const img = new Image();
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('svg image load failed'));
+        img.src = url;
+      });
+      URL.revokeObjectURL(url);
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return { error: 'ctx missing', missing: [] as number[] };
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(0, 0, w, h).data;
+      const transformAttr = svg.querySelector('g[transform]')!.getAttribute('transform')!;
+      const nums = transformAttr
+        .match(/matrix\(([^)]+)\)/)![1]
+        .split(/[ ,]+/)
+        .map(Number);
+      const [a, b, c, d, e, f] = nums;
+      const scaleX = w / viewBox[2];
+      const scaleY = h / viewBox[3];
+      const missing: number[] = [];
+      for (let col = 0; col < 384; col++) {
+        const beat = col * 7;
+        const xMm = a * (col + 0.5) + c * (beat + 0.5) + e;
+        const yMm = b * (col + 0.5) + d * (beat + 0.5) + f;
+        const px = xMm * scaleX;
+        const py = yMm * scaleY;
+        let found = false;
+        const r = 2;
+        for (let dy = -r; dy <= r && !found; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            const x = Math.round(px + dx);
+            const y = Math.round(py + dy);
+            if (x < 0 || y < 0 || x >= w || y >= h) continue;
+            const i = (y * w + x) * 4;
+            const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+            if (lum < 128) {
+              found = true;
+              break;
+            }
+          }
+        }
+        if (!found) missing.push(col);
+      }
+      return { w, h, widthMm, heightMm, orientation: o, missing };
+    }, orientation);
+    expect(result.missing, `${orientation} 300dpi`).toEqual([]);
+  }
+});

@@ -296,6 +296,10 @@ printPointTransform layout =
 
 pointsLayer : Layout -> Measurement -> Svg.Svg msg
 pointsLayer layout measurement =
+    let
+        minSize =
+            ((25.4 / 300) * 1.1) / layout.unit
+    in
     Svg.g
         [ A.transform (printPointTransform layout)
         , A.shapeRendering "crispEdges"
@@ -305,17 +309,17 @@ pointsLayer layout measurement =
                 |> List.map
                     (\row ->
                         ( String.fromInt row.index
-                        , Lazy.lazy2 rowPathNode row.index row.path
+                        , Lazy.lazy3 rowPointNode minSize row.index row.path
                         )
                     )
             )
         ]
 
 
-rowPathNode : Int -> String -> Svg.Svg msg
-rowPathNode _ path =
+rowPointNode : Float -> Int -> String -> Svg.Svg msg
+rowPointNode minSize _ path =
     Svg.path
-        [ A.d path
+        [ A.d (Geometry.widenRowPath minSize minSize path)
         , A.fill blackColor
         , A.stroke "none"
         ]
