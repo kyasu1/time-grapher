@@ -19,6 +19,7 @@ type alias ViewModel =
     , measurement : Measurement
     , settings : Settings
     , rateLines : List RateLine
+    , selectedRateLineId : Maybe Int
     , saveDialog : Maybe SaveDialog
     , captureBytes : Int
     , captureFull : Bool
@@ -250,6 +251,7 @@ instructionsOrGraph model =
                     model.settings
                     model.measurement
                     model.rateLines
+                    model.selectedRateLineId
                     model.previewLine
                 , Html.div
                     [ Attr.id "graph-overlay"

@@ -38,6 +38,7 @@ type alias Model =
     , settings : Settings
     , parser : Protocol.Parser
     , rateLines : List RateLine
+    , selectedRateLineId : Maybe Int
     , nextRateLineId : Int
     , nextMeasurementId : Int
     , currentMeasurementId : Int
@@ -105,6 +106,7 @@ initModel flags =
             , settings = settings
             , parser = Protocol.initial
             , rateLines = []
+            , selectedRateLineId = Nothing
             , nextRateLineId = 1
             , nextMeasurementId = 1
             , currentMeasurementId = 0
@@ -158,6 +160,7 @@ viewModel m =
     , measurement = m.measurement
     , settings = m.settings
     , rateLines = m.rateLines
+    , selectedRateLineId = m.selectedRateLineId
     , saveDialog = m.saveDialog
     , captureBytes = m.captureBytes
     , captureFull = m.captureFull
@@ -362,9 +365,31 @@ update msg model =
         BeatTime posix ->
             ( beatTimeUpdate posix model, Cmd.none )
 
+        SelectRateLine id ->
+            if List.any (\l -> l.id == id) model.rateLines then
+                ( { model | selectedRateLineId = Just id }, Cmd.none )
+
+            else
+                ( model, Cmd.none )
+
         DeleteRateLine id ->
+            let
+                remaining =
+                    List.filter (\l -> l.id /= id) model.rateLines
+
+                selected =
+                    if model.selectedRateLineId == Just id then
+                        remaining
+                            |> List.reverse
+                            |> List.head
+                            |> Maybe.map .id
+
+                    else
+                        model.selectedRateLineId
+            in
             ( { model
-                | rateLines = List.filter (\l -> l.id /= id) model.rateLines
+                | rateLines = remaining
+                , selectedRateLineId = selected
                 , dragState =
                     case model.dragState of
                         MovingHandle st ->
@@ -381,7 +406,7 @@ update msg model =
             )
 
         DeleteAllRateLines ->
-            ( { model | rateLines = [], dragState = NotDragging }, Cmd.none )
+            ( { model | rateLines = [], selectedRateLineId = Nothing, dragState = NotDragging }, Cmd.none )
 
         PointerDown x y ->
             pointerDown x y model
@@ -416,7 +441,17 @@ update msg model =
                     else
                         line
             in
-            ( { model | rateLines = List.map move model.rateLines }, Cmd.none )
+            ( { model
+                | rateLines = List.map move model.rateLines
+                , selectedRateLineId =
+                    if List.any (\l -> l.id == id) model.rateLines then
+                        Just id
+
+                    else
+                        model.selectedRateLineId
+              }
+            , Cmd.none
+            )
 
         DismissNotice ->
             ( { model | notice = Nothing }, Cmd.none )
@@ -502,6 +537,7 @@ resetModel model =
         | measurement = Measurement.initial
         , parser = Protocol.reset model.parser
         , rateLines = []
+        , selectedRateLineId = Nothing
         , dragState = NotDragging
         , startTime = Nothing
         , lastDataTime = Nothing
@@ -769,6 +805,7 @@ applyEventToModel event model cmds =
                                 , nextMeasurementId = id + 1
                                 , currentMeasurementId = id
                                 , rateLines = []
+                                , selectedRateLineId = Nothing
                                 , startTime = Nothing
                                 , lastDataTime = Nothing
                                 , stale = False
@@ -1040,7 +1077,7 @@ pointerDown : Float -> Float -> Model -> ( Model, Cmd Msg )
 pointerDown x y model =
     case RateLine.nearestHandle model.settings.orientation model.settings.scale x y model.rateLines of
         Just handle ->
-            ( { model | dragState = MovingHandle handle }, Cmd.none )
+            ( { model | dragState = MovingHandle handle, selectedRateLineId = Just handle.id }, Cmd.none )
 
         Nothing ->
             let
@@ -1084,6 +1121,7 @@ pointerUp model =
                 Just line ->
                     ( { model
                         | rateLines = model.rateLines ++ [ line ]
+                        , selectedRateLineId = Just line.id
                         , nextRateLineId = model.nextRateLineId + 1
                         , dragState = NotDragging
                       }

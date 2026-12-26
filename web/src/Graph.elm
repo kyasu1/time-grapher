@@ -91,8 +91,8 @@ pointTransform o s =
             "matrix(0 " ++ String.fromFloat s ++ " 1 0 56 " ++ String.fromFloat (Geometry.head + Geometry.side) ++ ")"
 
 
-view : String -> Settings -> Measurement -> List RateLine -> Maybe RateLine -> Html.Html Msg
-view title settings m lines preview =
+view : String -> Settings -> Measurement -> List RateLine -> Maybe Int -> Maybe RateLine -> Html.Html Msg
+view title settings m lines selectedId preview =
     let
         o =
             settings.orientation
@@ -109,7 +109,7 @@ view title settings m lines preview =
         content =
             commonContent o s settings.showTicks w h title m
                 ++ (if settings.showRateLines then
-                        List.map (rateLineInteractive o s) lines
+                        List.map (\line -> rateLineInteractive o s (Just line.id == selectedId) line) lines
                             ++ (case preview of
                                     Just line ->
                                         [ rateLineVisual o s line, rateLineLabel o s line ]
@@ -594,6 +594,11 @@ rowPathNode minWidth _ path =
 
 rateLineVisual : Orientation -> Float -> RateLine -> Svg.Svg msg
 rateLineVisual o s line =
+    rateLineWithWidth o s "2" line
+
+
+rateLineWithWidth : Orientation -> Float -> String -> RateLine -> Svg.Svg msg
+rateLineWithWidth o s width line =
     let
         ( x1, y1 ) =
             Geometry.toScreen o s line.start
@@ -607,7 +612,7 @@ rateLineVisual o s line =
         , A.x2 (String.fromFloat x2)
         , A.y2 (String.fromFloat y2)
         , A.stroke lineRed
-        , A.strokeWidth "2"
+        , A.strokeWidth width
         ]
         []
 
@@ -735,14 +740,21 @@ handlePlain x y =
         []
 
 
-rateLineInteractive : Orientation -> Float -> RateLine -> Svg.Svg Msg
-rateLineInteractive o s line =
+rateLineInteractive : Orientation -> Float -> Bool -> RateLine -> Svg.Svg Msg
+rateLineInteractive o s selected line =
     let
         ( x1, y1 ) =
             Geometry.toScreen o s line.start
 
         ( x2, y2 ) =
             Geometry.toScreen o s line.end
+
+        width =
+            if selected then
+                "3"
+
+            else
+                "1.5"
 
         handle isStart x y label =
             Svg.circle
@@ -761,7 +773,7 @@ rateLineInteractive o s line =
                 []
     in
     Svg.g []
-        [ rateLineVisual o s line
+        [ rateLineWithWidth o s width line
         , handle True x1 y1 "測定線の始点"
         , handle False x2 y2 "測定線の終点"
         , rateLineLabel o s line

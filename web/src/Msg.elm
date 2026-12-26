@@ -38,6 +38,7 @@ type Msg
     | PlaybackTick
     | Tick Time.Posix
     | BeatTime Time.Posix
+    | SelectRateLine Int
     | DeleteRateLine Int
     | DeleteAllRateLines
     | PointerDown Float Float

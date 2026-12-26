@@ -3,7 +3,7 @@ module MainTest exposing (suite)
 import Array
 import Expect
 import Main exposing (Model)
-import Msg exposing (Msg(..))
+import Msg exposing (DragState(..), Msg(..))
 import Ports exposing (FromJs(..))
 import Test exposing (Test)
 import Time
@@ -62,6 +62,14 @@ measuring model =
         |> connected
         |> armed
         |> step (FromJs (Bytes rowBytes))
+
+
+createLine : Float -> Float -> Float -> Float -> Model -> Model
+createLine x1 y1 x2 y2 model =
+    model
+        |> step (PointerDown x1 y1)
+        |> step (PointerMove x2 y2)
+        |> step PointerUp
 
 
 suite : Test
@@ -323,5 +331,110 @@ suite =
                     ( True, True )
                     ( List.any (\w -> w.code == "serial-error") idleWarn.measurement.warnings
                     , List.any (\w -> w.code == "serial-error") measuringWarn.measurement.warnings
+                    )
+        , Test.test "新しく引いた線を選び、一覧で選べ、削除で残りの最後に移る" <|
+            \_ ->
+                let
+                    base =
+                        measuring startModel
+
+                    withOne =
+                        createLine 100 100 200 100 base
+
+                    withTwo =
+                        createLine 100 200 300 200 withOne
+
+                    selectedAfterSelect =
+                        step (SelectRateLine 1) withTwo
+
+                    selectedAfterDelete =
+                        step (DeleteRateLine 1) selectedAfterSelect
+
+                    withThree =
+                        createLine 100 300 300 300 withTwo
+
+                    afterDeleteOther =
+                        step (DeleteRateLine 2) withThree
+
+                    afterDeleteSelected =
+                        step (DeleteRateLine 3) afterDeleteOther
+
+                    afterSelectRemaining =
+                        step (SelectRateLine 1) afterDeleteOther
+
+                    afterDeleteAll =
+                        step DeleteAllRateLines withTwo
+
+                    afterDeleteOnlyLine =
+                        step (DeleteRateLine 1) withOne
+                in
+                Expect.all
+                    [ \_ ->
+                        Expect.equal
+                            ( Just 1, Just 2 )
+                            ( withOne.selectedRateLineId, withTwo.selectedRateLineId )
+                    , \_ ->
+                        Expect.equal
+                            ( Just 1, Just 2 )
+                            ( selectedAfterSelect.selectedRateLineId, selectedAfterDelete.selectedRateLineId )
+                    , \_ ->
+                        Expect.equal
+                            ( [ 1, 3 ], Just 3 )
+                            ( List.map .id afterDeleteOther.rateLines, afterDeleteOther.selectedRateLineId )
+                    , \_ ->
+                        Expect.equal
+                            ( Just 1, Just 1 )
+                            ( afterDeleteSelected.selectedRateLineId, afterSelectRemaining.selectedRateLineId )
+                    , \_ ->
+                        Expect.equal
+                            ( [], Nothing )
+                            ( afterDeleteAll.rateLines, afterDeleteAll.selectedRateLineId )
+                    , \_ ->
+                        Expect.equal
+                            ( [], Nothing )
+                            ( afterDeleteOnlyLine.rateLines, afterDeleteOnlyLine.selectedRateLineId )
+                    ]
+                    ()
+        , Test.test "ハンドルを押すかキーで動かすとその線を選ぶ" <|
+            \_ ->
+                let
+                    withTwo =
+                        measuring startModel
+                            |> createLine 100 100 200 100
+                            |> createLine 100 200 300 200
+
+                    afterHandleDown =
+                        step (PointerDown 100 100) withTwo
+
+                    afterKey =
+                        withTwo
+                            |> step (SelectRateLine 2)
+                            |> step (RateLineKey 1 True "ArrowRight" False)
+                in
+                Expect.equal
+                    ( ( Just 1, True ), Just 1 )
+                    ( ( afterHandleDown.selectedRateLineId, afterHandleDown.dragState /= NotDragging )
+                    , afterKey.selectedRateLineId
+                    )
+        , Test.test "新しい測定とリセットで選択は消える" <|
+            \_ ->
+                let
+                    withLine =
+                        measuring startModel
+                            |> createLine 100 100 200 100
+
+                    nextMeasurement =
+                        withLine
+                            |> step (FromJs (Bytes endBytes))
+                            |> step WaitPressed
+                            |> step (FromJs (Bytes rowBytes))
+
+                    reset =
+                        step ResetPressed withLine
+                in
+                Expect.equal
+                    ( ( [], Nothing ), ([], Nothing) )
+                    ( ( nextMeasurement.rateLines, nextMeasurement.selectedRateLineId )
+                    , ( reset.rateLines, reset.selectedRateLineId )
                     )
         ]
