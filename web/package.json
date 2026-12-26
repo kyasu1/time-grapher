@@ -15,6 +15,7 @@
     "test:ts": "vitest run",
     "check": "tsc --noEmit && elm make --optimize --output=/dev/null src/Main.elm",
     "fixture": "node scripts/make-fixture.mjs",
+    "manual": "node scripts/make-manual.mjs",
     "e2e": "playwright test"
   },
   "keywords": [],

@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Time Grapher 取扱説明書</title>
+<link rel="stylesheet" href="manual.css">
+</head>
+<body>
+
+<section class="page">
+  <h1>Time Grapher 取扱説明書</h1>
+  <p class="subtitle">WT-2000で機械式時計の日差を測る</p>
+  <p class="lead">Time Grapherは、WT-2000のタイムグラフ出力をPCで受信し、グラフの表示、日差の読み取り、PNGの保存、コピー、印刷、生データの保存・再生ができるアプリです。ブラウザだけで動きます。</p>
+
+  <div class="grid-2">
+    <div>
+      <h3>できること</h3>
+      <ul>
+        <li>WT-2000から受信した打点をグラフに表示する</li>
+        <li>測定線を引いて日差を読み取る</li>
+        <li>グラフをPNGで保存、コピー、印刷する</li>
+        <li>受信した生データを保存・再生する</li>
+      </ul>
+    </div>
+    <div>
+      <h3>必要なもの</h3>
+      <ul>
+        <li>WT-2000</li>
+        <li>USB-シリアル変換ケーブル</li>
+        <li>PC版のChromeまたはEdgeが入ったPC</li>
+        <li>アプリのファイル（<span class="code">web</span>フォルダ）</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>目次</h3>
+  <ul class="toc">
+    <li><span>1 はじめに</span><span class="pg">1</span></li>
+    <li><span>2 準備</span><span class="pg">2</span></li>
+    <li><span>3 画面の見方</span><span class="pg">3</span></li>
+    <li><span>4 測定する</span><span class="pg">5</span></li>
+    <li><span>5 グラフを読む</span><span class="pg">6</span></li>
+    <li><span>6 日差を測る</span><span class="pg">7</span></li>
+    <li><span>7 保存・コピー・印刷</span><span class="pg">8</span></li>
+    <li><span>8 表示の設定と生データ</span><span class="pg">9</span></li>
+    <li><span>9 困ったとき</span><span class="pg">10</span></li>
+    <li><span>10 付録</span><span class="pg">10</span></li>
+  </ul>
+
+  <div class="quick">
+    <h3>測定の早見表</h3>
+    <div class="quick-grid">
+      <ol>
+        <li>時計をWT-2000のマイクユニットに載せます。</li>
+        <li>PCとWT-2000をUSB-シリアル変換ケーブルでつなぎ、アプリを開きます。</li>
+        <li>［測定待機］を押します。初めてのときは、ブラウザのポート選択画面でポートを選びます。</li>
+        <li>WT-2000の液晶で「9:タイムグラフ」を選び、カーソルを「スタート」に合わせます。</li>
+        <li><strong>マイクユニットの3つ並んだボタンの真ん中にある赤いボタン</strong>を押します。本体前面の赤い「POWER」ではありません。</li>
+        <li>グラフが表示されたら、必要に応じて測定線を引きます。残すときは［保存］で保存します。</li>
+      </ol>
+      <div>
+        <div class="callout danger">
+          <span class="label">注意</span>測定を始める赤いボタンは、マイクユニットの3つ並んだボタンの真ん中です。本体前面の赤い「POWER」ではありません。止めるときは、赤ボタンの左右にある2つのボタン（緑と青）を同時に押します。写真では左右とも青く見えます。アプリの［測定を終了］ではWT-2000は止まりません。
+        </div>
+        <figure class="figure" style="width:50mm">
+          <div class="photo-crop crop-buttons-sm"><img src="photos/wt-2000.jpg" alt="マイクユニットの3つのボタン。真ん中が赤いボタン"></div>
+          <figcaption>マイクユニットの3つのボタン。真ん中が測定を始める赤いボタンです。</figcaption>
+        </figure>
+      </div>
+    </div>
+  </div>
+
+  <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>1 / 10</span></footer>
+</section>
+
+<section class="page">
+  <h2>準備</h2>
+  <div class="two-col">
+    <div>
+      <h3>つなぎ方</h3>
+      <div class="schematic" aria-label="PC、USB-シリアル変換ケーブル、WT-2000の接続">
+        <div class="box">PC<small>Chrome / Edge</small></div>
+        <div class="arrow">—</div>
+        <div class="box">USB-シリアル<small>変換ケーブル</small></div>
+        <div class="arrow">—</div>
+        <div class="box">WT-2000<small>タイムグラフ出力</small></div>
+      </div>
+      <p class="note">つなぎ方は模式図です。端子の形や位置は機器の取扱説明書で確認してください。WT-2000の電源を入れ、時計をマイクユニットに載せます。</p>
+
+      <h3>アプリの開き方</h3>
+      <p><span class="code">web</span>フォルダで次の順に実行します。</p>
+      <ol class="small">
+        <li>初回のみ <span class="code">npm ci</span></li>
+        <li>初回と更新後は <span class="code">npm run build</span></li>
+        <li>ふだんは <span class="code">npm run preview</span></li>
+      </ol>
+      <p>ブラウザで <span class="code">http://localhost:4173</span> を開きます。初期設定の詳細は <span class="code">web/README.md</span> を参照してください。</p>
+      <p class="note">対応ブラウザはPC版のChromeまたはEdgeです。Firefoxは動作確認の対象外です。</p>
+
+      <h3>初回のポート選択</h3>
+      <p>初めて［接続］または［測定待機］を押すと、ブラウザがポート選択画面を開きます。一覧からWT-2000をつないだUSBシリアル変換ケーブルのポートを選びます。ポート選択画面は撮影できないため、文章で説明しています。キャンセルすると［未接続］のままです。</p>
+      <p>［自動接続］が有効で、許可済みのポートが1つだけのときは、次回から自動で接続します。</p>
+      <p class="note">ポートが分からないときは、ケーブルやWT-2000の取扱説明書を確認してください。</p>
+
+      <h3>接続の確認</h3>
+      <ul class="small">
+        <li>上部バーの表示が［接続済み］になれば接続できています。</li>
+        <li>切るときは［切断］を押します。切れたときは、エラーに［再接続］が出ます。ケーブルを確認して押してください。</li>
+      </ul>
+    </div>
+
+    <div>
+      <figure class="figure">
+        <div class="photo-frame">
+          <img src="photos/wt-2000.jpg" alt="WT-2000の本体とマイクユニットの写真">
+          <span class="marker" style="left:10%;top:16%">1</span>
+          <span class="marker" style="left:72%;top:22%">2</span>
+          <span class="marker" style="left:4%;top:35%">3</span>
+          <span class="marker" style="left:40%;top:55%">4</span>
+          <span class="marker" style="left:47%;top:50%">5</span>
+          <span class="marker" style="left:92%;top:58%">6</span>
+        </div>
+        <figcaption>奥がWT-2000の本体、手前が時計ホルダー付きのマイクユニットです。</figcaption>
+      </figure>
+      <ul class="legend">
+        <li><span class="num">1</span><span>本体</span></li>
+        <li><span class="num">2</span><span>液晶表示部</span></li>
+        <li><span class="num">3</span><span>「POWER」（本体前面の赤いボタン。測定開始ではありません）</span></li>
+        <li><span class="num">4</span><span>マイクユニット</span></li>
+        <li><span class="num">5</span><span>時計を載せる所</span></li>
+        <li><span class="num">6</span><span>3つのボタン（真ん中の赤が測定開始）</span></li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout info">
+    <span class="label">準備ができたら</span>WT-2000の電源を入れ、時計をマイクユニットに載せます。アプリを開いて［接続］を押し、［接続済み］になることを確認します。初めてのときはポート選択画面でポートを選びます。
+  </div>
+  <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>2 / 10</span></footer>
+</section>
+
+<section class="page">
+  <h2>画面の見方</h2>
+  <p>画面の文言は［ ］で示します。実際の画面と一字一句同じです。</p>
+  <figure class="figure">
+    <div class="photo-frame">
+      <img src="images/overview.png" alt="Time Grapherの画面全体">
+      <span class="marker" style="left:50%;top:2.5%">1</span>
+      <span class="marker" style="left:50%;top:9%">2</span>
+      <span class="marker" style="left:50%;top:13.5%">3</span>
+      <span class="marker" style="left:92%;top:16.5%">4</span>
+      <span class="marker" style="left:50%;top:30%">5</span>
+      <span class="marker" style="left:8%;top:94%">6</span>
+      <span class="marker" style="left:55%;top:78%">7</span>
+      <span class="marker" style="left:96%;top:90%">8</span>
+    </div>
+    <figcaption>測定が終わったときの画面です。測定線を1本引き、計器に +13.0 秒/日 と表示されています。</figcaption>
+  </figure>
+  <ul class="legend">
+    <li><span class="num">1</span><span>上部バー：接続の表示、［保存］［コピー］［印刷］</span></li>
+    <li><span class="num">2</span><span>測定の帯：状態の見出し、経過時間、打点数、主ボタン、［リセット］</span></li>
+    <li><span class="num">3</span><span>進み具合の線：3,000打点を右端とした進み具合</span></li>
+    <li><span class="num">4</span><span>ツール：［タイトル］［向き］［倍率］［目盛り］［測定線］［自動スクロール］</span></li>
+    <li><span class="num">5</span><span>グラフ：記録紙。点が打点、赤い線が測定線</span></li>
+    <li><span class="num">6</span><span>計器：選んだ測定線の日差を針と数字で表示</span></li>
+    <li><span class="num">7</span><span>測定線の一覧：線の選択と削除</span></li>
+    <li><span class="num">8</span><span>設定と生データ：［終了を通知］［自動接続］［印刷位置］［生データ］</span></li>
+  </ul>
+  <p class="note">接続の表示6種と測定の帯の色・意味は、次のページで説明します。</p>
+  <div class="callout info">
+    <span class="label">画面の広さ</span>横表示では、グラフが画面の幅いっぱいに広がります。縦表示では、左にグラフ、右に計器・測定線・設定が並びます。幅が狭い画面では1列に積まれます。
+  </div>
+  <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>3 / 10</span></footer>
+</section>
+
+<section class="page">
+  <h2>接続の表示と測定の帯</h2>
+  <h3>接続の表示</h3>
+  <p>接続の状態は、色・印の形・文言の3つで見分けます。右に［接続］か［切断］が付きます。処理中と非対応ではボタンは出ません。白黒印刷でも、印の形と文言で区別できます。</p>
+  <table class="table conn-table">
+    <thead>
+      <tr><th>表示</th><th>文言と印</th><th>右のボタン</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><img src="images/connection-off.png" alt="未接続の表示"></td><td>［未接続］。灰の地に白抜きの丸。</td><td>［接続］</td></tr>
+      <tr><td><img src="images/connection-connecting.png" alt="接続しています…の表示"></td><td>［接続しています…］。黄の地に回る輪。</td><td>なし</td></tr>
+      <tr><td><img src="images/connection-connected.png" alt="接続済みの表示"></td><td>［接続済み］。緑の地にチェック。</td><td>［切断］</td></tr>
+      <tr><td><img src="images/connection-disconnecting.png" alt="切断しています…の表示"></td><td>［切断しています…］。黄の地に回る輪。</td><td>なし</td></tr>
+      <tr><td><img src="images/connection-lost.png" alt="接続が切れましたの表示"></td><td>［接続が切れました］。赤の地に×。</td><td>［接続］（エラーに［再接続］）</td></tr>
+      <tr><td><img src="images/connection-unsupported.png" alt="このブラウザは非対応の表示"></td><td>［このブラウザは非対応］。白地に破線の枠と斜線の丸。</td><td>なし</td></tr>
+    </tbody>
+  </table>
+  <figure class="figure">
+    <img src="images/reconnect-note.png" alt="接続が切れたときのエラーと再接続ボタン">
+    <figcaption>接続が切れたときは、エラーに［再接続］が出ます。［再接続］は接続だけを行い、待機はしません。</figcaption>
+  </figure>
+
+  <h3>測定の帯</h3>
+  <p>帯の色と見出し、主ボタンで状態がわかります。主ボタンは画面で最も目立つボタンです。</p>
+  <div class="run-state">
+    <img src="images/run-idle.png" alt="待機前の測定の帯">
+    <div class="desc">板（薄い灰色）／見出し［測定を始めましょう］／主ボタン［測定待機］</div>
+  </div>
+  <div class="run-state">
+    <img src="images/run-armed.png" alt="測定待機中の測定の帯">
+    <div class="desc">黄／見出し「WT-2000の赤ボタンを押してください」／主ボタン［待機を解除］。前のグラフが残っているときは「測定が始まると、表示中のグラフは消えます」と出ます。</div>
+  </div>
+  <div class="run-state">
+    <img src="images/run-measuring.png" alt="測定中の測定の帯">
+    <div class="desc">濃い青／見出し［測定しています］／経過時間と打点数／主ボタン［測定を終了］。進み具合の線は緑です。</div>
+  </div>
+  <div class="run-state">
+    <img src="images/run-ended.png" alt="測定終了後の測定の帯">
+    <div class="desc">板（薄い灰色）／見出し［測定が終わりました］／主ボタン［次の測定を待機］。進み具合の線は緑です。切断により中断・時間切れのときは、進み具合の線がルビー（赤）になります。</div>
+  </div>
+  <p class="note">接続中・切断中・非対応・再生中は主ボタンが押せません。行がない間は［保存］［コピー］［印刷］が押せません。</p>
+  <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>4 / 10</span></footer>
+</section>
+
+<section class="page">
+  <h2>測定する</h2>
+  <p class="lead">時計をセットしてから測定が終わるまでの流れです。</p>
+  <ol class="steps">
+    <li><span class="step-title">時計をセットします。</span>時計をWT-2000のマイクユニットに載せます。写真の「時計を載せる所」に時計をセットします。</li>
+    <li><span class="step-title">つないでアプリを開きます。</span>PCとWT-2000をUSBシリアル変換ケーブルでつなぎ、アプリを開きます（2ページ）。</li>
+    <li><span class="step-title">［測定待機］を押します。</span>接続していないときは、ブラウザのポート選択画面でポートを選びます。待機中は帯が黄色になり、見出しが「WT-2000の赤ボタンを押してください」になります。</li>
+    <li><span class="step-title">WT-2000で「9:タイムグラフ」を選びます。</span>液晶で「9:タイムグラフ」を選び、カーソルを「スタート」に合わせます。緑ボタンか青ボタンでカーソルを動かし、赤ボタンで決定します。液晶表示部の写真を参照してください。</li>
+    <li><span class="step-title">赤いボタンを押します。</span>マイクユニットの3つ並んだボタンの真ん中にある赤いボタンを押します。測定が始まると、帯が濃い青になり［測定しています］と表示されます。</li>
+  </ol>
+
+  <div class="figure-row">
+    <figure class="figure" style="width:80mm">
+      <div class="photo-crop crop-lcd"><img src="photos/wt-2000.jpg" alt="WT-2000の液晶表示部。9:タイムグラフとスタートが表示されている"></div>
+      <figcaption>液晶表示部。「9:タイムグラフ」と「スタート」が写っています。</figcaption>
+    </figure>
+    <figure class="figure" style="width:65mm">
+      <div class="photo-crop crop-buttons"><img src="photos/wt-2000.jpg" alt="マイクユニットの3つのボタン。左が青、真ん中が赤、右が青"></div>
+      <figcaption>マイクユニットの3つのボタン。真ん中の赤いボタンが測定を始めます。左右のボタンは写真ではどちらも青く見えます。</figcaption>
+    </figure>
+  </div>
+
+  <div class="callout danger">
+    <span class="label">注意</span>測定を始める赤いボタンは、<strong>マイクユニットの3つ並んだボタンの真ん中</strong>です。本体前面の赤い「POWER」ではありません。
+  </div>
+  <div class="callout danger">
+    <span class="label">注意</span>途中で止めるときは、<strong>赤ボタンの左右にある2つのボタン（緑と青）を同時に押します。</strong>写真では左右とも青く見えます。アプリの［測定を終了］ではWT-2000は止まりません。WT-2000側も止めてください。
+  </div>
+
+  <h3>終了したら</h3>
+  <p>3,000打点で自動停止するか、上の方法で止めると測定が終わります。終了の理由により、見出しは［測定が終わりました］［途中で終了しました］［アプリで終了しました］［時間切れで終了しました］［切断により中断しました］［再生が終わりました］に変わります。終了後は［次の測定を待機］または［測定待機］が主ボタンになります。次の測定が始まると、前のグラフと測定線は消えます。残すなら先に［保存］で保存してください。</p>
+  <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>5 / 10</span></footer>
+</section>
+
+<section class="page">
+  <h2>グラフを読む</h2>
+  <p>グラフは記録紙です。点の並びから日差を読み取ります。</p>
+  <figure class="figure" style="width:145mm">
+    <img src="images/graph-horizontal.png" alt="横表示のグラフ。点が上端から下端へ折り返している">
+    <figcaption>横表示。右へ進むにつれて上へ向かう線が＋（進み）、下へ向かう線が－（遅れ）です。点が上端または下端に達すると、反対の端から続きます（図の左側で上端から下端へ移っています）。上下の目盛り（＋14〜＋10、−14〜−10）は、中央から始まった点が端に届く位置の目安です。</figcaption>
+  </figure>
+  <figure class="figure" style="width:88mm">
+    <img src="images/graph-vertical.png" alt="縦表示のグラフ。点が下へ進むにつれて右へ寄っている">
+    <figcaption>縦表示。下へ進むにつれて右へ寄る線が＋（進み）、左へ寄る線が－（遅れ）です。左右の目盛り（右が＋、左が−）を使います。縦表示は上から下へ進むため、＋の線は右下がりに見えます。点が端に達すると反対の端から続きます。</figcaption>
+  </figure>
+  <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>6 / 10</span></footer>
+</section>
+
+<section class="page">
+  <h2>日差を測る</h2>
+  <p>測定線を引いて、計器で日差を読み取ります。図の例は +13.0 秒/日 です。</p>
+  <figure class="figure" style="width:135mm">
+    <img src="images/graph-rate-line.png" alt="グラフに引いた測定線と両端の丸いハンドル">
+    <figcaption>グラフの上をドラッグして線を引きます。新しく引いた線は自動的に選ばれ、両端に丸いハンドルが付きます。図の線は +13.0 秒/日 です。</figcaption>
+  </figure>
+  <h3>手順</h3>
+  <ol class="steps">
+    <li>グラフの上をドラッグして測定線を引きます。新しく引いた線が自動的に選ばれます。</li>
+    <li>線の両端の丸をドラッグすると、線を動かせます。丸を動かすと、その線が選ばれます。</li>
+    <li>一覧の線を押すと選べます。選んだ線は一覧で白地と左の赤い帯で強調され、グラフ上でも太く表示されます。PNGと印刷では太さは変わりません。</li>
+    <li>計器の針と数字で日差を読み取ります。目盛りは -60〜+60、1目盛り5、数字は20ごとです。0が真上で、針の角度は日差×2度です。±60を超えると針は端で止まりますが、数字は実際の値を表示します。</li>
+    <li>線がないときは針を出さず［線を引くと表示］、値が［—］のときは針を出さず［—］と表示します。</li>
+    <li>一覧の［削除］でその線を、［すべて削除］で全部の線を削除します。選んでいる線を削除すると、残りの最後の線が選ばれます。選択は保存されません。</li>
+  </ol>
+  <div class="figure-row">
+    <figure class="figure" style="width:38mm">
+      <img src="images/dial.png" alt="日差 +13.0 秒/日 を示す計器">
+      <figcaption>計器。針と数字が選んだ線の日差を示します。</figcaption>
+    </figure>
+    <figure class="figure" style="width:64mm">
+      <img src="images/rate-lines.png" alt="測定線の一覧。選んだ線が強調されている">
+      <figcaption>測定線の一覧。選んだ線は白地と左の赤い帯で強調されます。</figcaption>
+    </figure>
+  </div>
+  <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>7 / 10</span></footer>
+</section>
+
+<section class="page">
+  <h2>保存・コピー・印刷</h2>
+  <div class="callout warn">
+    <span class="label">注意</span>測定結果は自動保存されません。残すときは［保存］で保存してください。
+  </div>
+  <h3>保存</h3>
+  <p>［保存］または Ctrl+S（macOSは Command+S）を押すと、画面に保存欄が開きます。ファイル名の初期値は開いた時点の日時（yyyyMMdd_HHmmss）で、全選択された状態になります。拡張子 .png は入力欄の外に固定表示され、保存時に付きます。</p>
+  <p>ファイル名に使えない文字（\ / : * ? " &lt; &gt; | と制御文字）は _ に置き換わります。前後の空白と末尾の . は除かれ、空なら初期値に戻ります。日本語も使えます。Enterで保存、Escでキャンセルします。</p>
+  <p>保存欄を開いたまま次の測定が始まると、保存欄は閉じて「新しい測定が始まったため、保存を中止しました」と表示されます。</p>
+  <figure class="figure" style="width:150mm">
+    <img src="images/save-dialog.png" alt="保存欄。ファイル名が全選択されている">
+    <figcaption>保存欄。ファイル名は全選択された状態で開きます。</figcaption>
+  </figure>
+  <h3>コピー</h3>
+  <p>［コピー］または Ctrl+C（macOSは Command+C）で、同じPNGをクリップボードにコピーします。入力欄にフォーカスがあるときや文字を選択中は、通常のコピーになります。コピーできないときは［保存］を使います。</p>
+  <h3>印刷</h3>
+  <p>［印刷］または Ctrl+P（macOSは Command+P）で印刷画面を開きます。操作画面は印刷されず、グラフだけが1ページに印刷されます。用紙の向きは画面の向きに合わせて、横表示はA4横、縦表示はA4縦になります。余白は10mmです。</p>
+  <p>［印刷位置］で［左または上］［中央］［右または下］の3か所から選べます。縦表示はA4縦の左・中央・右、横表示はA4横の上・中央・下に置かれます。</p>
+  <div class="print-pos">
+    <div class="pos-box"><div class="sheet"><i class="left"></i></div>［左または上］</div>
+    <div class="pos-box"><div class="sheet"><i class="center"></i></div>［中央］</div>
+    <div class="pos-box"><div class="sheet"><i class="right"></i></div>［右または下］</div>
+  </div>
+  <figure class="figure" style="width:140mm">
+    <img src="images/print-sample.png" alt="印刷の見本。横表示のグラフ">
+    <figcaption>印刷の見本（横表示・中央）。実際の印刷では用紙の向きや余白に合わせて拡大・縮小されます。</figcaption>
+  </figure>
+  <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>8 / 10</span></footer>
+</section>
+
+<section class="page">
+  <h2>表示の設定と生データ</h2>
+  <h3>表示の設定</h3>
+  <p>グラフの上のツールと、下の設定で表示を変えられます。設定はブラウザに保存されます。タイトル・測定結果・測定線は保存されません。</p>
+  <figure class="figure" style="width:160mm">
+    <img src="images/tools.png" alt="ツール。タイトル、向き、倍率、目盛り、測定線、自動スクロール">
+    <figcaption>ツール。左から［タイトル］［向き］［倍率］［目盛り］［測定線］［自動スクロール］。</figcaption>
+  </figure>
+  <table class="table">
+    <thead>
+      <tr><th>項目</th><th>説明</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>［タイトル］</td><td>グラフのタイトル。時計の名前など。</td></tr>
+      <tr><td>［向き］</td><td>［横］／［縦］。縦表示ではグラフの左に計器・測定線・設定を並べます。</td></tr>
+      <tr><td>［倍率］</td><td>［50］／［70］／［100］。短軸方向の倍率。長軸は1打点1px。</td></tr>
+      <tr><td>［目盛り］</td><td>目盛りの数字と記号を表示。オフでも棒線と三角は残ります。</td></tr>
+      <tr><td>［測定線］</td><td>測定線を表示／非表示。</td></tr>
+      <tr><td>［自動スクロール］</td><td>新しい打点に合わせてスクロール。</td></tr>
+      <tr><td>［終了を通知］</td><td>終了時に画面内の通知とタブ名で知らせる。次の待機か［リセット］で戻る。</td></tr>
+      <tr><td>［自動接続］</td><td>次回から許可済みポートに自動接続。</td></tr>
+      <tr><td>［印刷位置］</td><td>［左または上］／［中央］／［右または下］。</td></tr>
+    </tbody>
+  </table>
+  <div class="figure-row">
+    <figure class="figure" style="width:85mm">
+      <img src="images/options.png" alt="設定。終了を通知、自動接続、印刷位置、生データ">
+      <figcaption>設定。［終了を通知］［自動接続］［印刷位置］［生データ］。</figcaption>
+    </figure>
+    <figure class="figure" style="width:85mm">
+      <img src="images/raw-data.png" alt="生データ。サイズ、使用量の棒、保存、消去、ファイルを再生">
+      <figcaption>生データ。見出しに現在のサイズ、中に使用量の棒と［保存］［消去］［ファイルを再生］があります。</figcaption>
+    </figure>
+  </div>
+  <h3>生データ</h3>
+  <p>［生データ］を開くと、受信したバイト列のサイズと使用量の棒（上限4 MB、満杯はルビー/赤）が出ます。［保存］で .bin ファイルとして保存、［消去］で消去、［ファイルを再生］で .bin ファイルを選んで再生します。</p>
+  <p>再生は接続を切ってから行います。再生中は見出しが［生データを再生しています］になり、主ボタンは押せません。4 MB以下の .bin ファイルを選んでください。再生は表示・保存・印刷に使えます。</p>
+  <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>9 / 10</span></footer>
+</section>
+
+<section class="page">
+  <h2>困ったとき</h2>
+  <p>画面にエラーや案内が出たときの対処です。WT-2000のほかの操作は、メーカーの取扱説明書（https://www.troche.com/MANUAL2001.htm）を参照してください。</p>
+  <table class="table compact">
+    <thead>
+      <tr><th>症状</th><th>原因</th><th>対処</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>「ポートを開けませんでした。ほかのアプリやタブが使用していないか確認してください。」</td><td>ほかのアプリやタブが使用中</td><td>ほかのアプリやタブを閉じて［再接続］</td></tr>
+      <tr><td>「機器との接続が切れました。ケーブルを確認してください。」</td><td>ケーブルが抜けた</td><td>ケーブルを確認して［再接続］。グラフは残る</td></tr>
+      <tr><td>「制御信号を設定できませんでした。データが届かない場合は、別の変換ケーブルをお試しください。」</td><td>変換ケーブルが非対応</td><td>別の変換ケーブルを試す</td></tr>
+      <tr><td>「通信エラーがありました。グラフが乱れている可能性があります。」</td><td>通信エラー</td><td>グラフを確認。警告に回数が出る</td></tr>
+      <tr><td>「生データの記録が上限に達しました。保存してから消去してください。」</td><td>生データが4 MBに達した</td><td>［保存］してから［消去］</td></tr>
+      <tr><td>「画像を作成できませんでした。」</td><td>画像の作成に失敗</td><td>もう一度［保存］か［コピー］を試す</td></tr>
+      <tr><td>「コピーできませんでした。［保存］をお使いください。」</td><td>コピーできない</td><td>［保存］でPNGを保存する</td></tr>
+      <tr><td>「ファイルを読み込めませんでした。4 MB以下の生データ（.bin）を選んでください。」</td><td>4 MB超、または .bin でない</td><td>4 MB以下の .bin を選ぶ</td></tr>
+      <tr><td>「データが届いていません。時計が外れていないか確認してください」</td><td>10秒以上データなし</td><td>時計の位置と接続を確認。測定は続く</td></tr>
+      <tr><td>「時計の音を検出できませんでした。時計の位置と感度つまみを確認してください」</td><td>打点がない</td><td>時計の位置と感度つまみを確認</td></tr>
+      <tr><td>［時間切れで終了しました］と案内</td><td>660秒を超えた</td><td>WT-2000は左右の2つ（緑と青）を同時押し</td></tr>
+      <tr><td>警告（件数）が出る</td><td>通信エラーや行の形式</td><td>折りたたみで内容と回数を確認</td></tr>
+      <tr><td>ボタンが押せない</td><td>接続中・切断中・非対応・再生中、または行なし</td><td>接続を待つ／切断して再生／グラフ表示</td></tr>
+    </tbody>
+  </table>
+
+  <h3>付録：ショートカット</h3>
+  <table class="table compact">
+    <thead>
+      <tr><th>キー</th><th>動作</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Ctrl+S（macOSは Command+S）</td><td>保存欄を開く</td></tr>
+      <tr><td>Ctrl+P（macOSは Command+P）</td><td>印刷</td></tr>
+      <tr><td>Ctrl+C（macOSは Command+C）</td><td>コピー。入力欄にフォーカスがあるときや文字を選択中は通常のコピー</td></tr>
+      <tr><td>行がないときの Ctrl+S と Ctrl+P</td><td>何もしない</td></tr>
+    </tbody>
+  </table>
+
+  <h3>付録：振動数ごとの自動停止時間</h3>
+  <table class="table compact">
+    <thead>
+      <tr><th>振動数 (F)</th><th>自動停止時間</th><th>1行の間隔（計算値）</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>5</td><td>10.0分</td><td>1.6秒</td></tr>
+      <tr><td>5.5</td><td>9.1分</td><td>1.45秒</td></tr>
+      <tr><td>6</td><td>8.3分</td><td>1.33秒</td></tr>
+      <tr><td>8</td><td>6.3分</td><td>1.0秒</td></tr>
+      <tr><td>10</td><td>5.0分</td><td>0.8秒</td></tr>
+    </tbody>
+  </table>
+  <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>10 / 10</span></footer>
+</section>
+
+</body>
+</html>
