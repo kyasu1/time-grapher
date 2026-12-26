@@ -15,8 +15,13 @@
   display: none;
 }
 
-@page {
+@page print-portrait {
   size: A4 portrait;
+  margin: 10mm;
+}
+
+@page print-landscape {
+  size: A4 landscape;
   margin: 10mm;
 }
 
@@ -31,8 +36,8 @@
     print-color-adjust: exact;
   }
 
-  #app,
-  #app > div {
+  body > div,
+  .app-root {
     background: #ffffff !important;
     min-height: 0 !important;
   }
@@ -47,58 +52,68 @@
 
   #print-area {
     position: relative;
-    width: 190mm;
-    height: 277mm;
     overflow: hidden;
     break-inside: avoid;
     page-break-inside: avoid;
+    background: #ffffff;
+  }
+
+  #print-area.print-vertical {
+    width: 190mm;
+    height: 277mm;
+    page: print-portrait;
+  }
+
+  #print-area.print-horizontal {
+    width: 277mm;
+    height: 190mm;
+    page: print-landscape;
   }
 
   #print-area #export-graph {
-    position: absolute;
-    display: block;
+    display: none !important;
   }
 
-  .print-vertical #export-graph {
-    height: 270mm;
-    width: auto;
-    max-width: 190mm;
+  #print-area #print-graph {
+    display: block;
+    position: absolute;
+    background: #ffffff;
+  }
+
+  .print-vertical #print-graph {
     top: 0;
   }
 
-  .print-vertical.print-left #export-graph {
+  .print-vertical.print-left #print-graph {
     left: 16.6667%;
     transform: translateX(-50%);
   }
 
-  .print-vertical.print-center #export-graph {
+  .print-vertical.print-center #print-graph {
     left: 50%;
     transform: translateX(-50%);
   }
 
-  .print-vertical.print-right #export-graph {
+  .print-vertical.print-right #print-graph {
     left: 83.3333%;
     transform: translateX(-50%);
   }
 
-  .print-horizontal #export-graph {
-    width: 190mm;
-    height: auto;
-    max-height: 277mm;
+  .print-horizontal #print-graph {
     left: 0;
   }
 
-  .print-horizontal.print-left #export-graph {
+  .print-horizontal.print-left #print-graph {
     top: 16.6667%;
     transform: translateY(-50%);
   }
 
-  .print-horizontal.print-center #export-graph {
+  .print-horizontal.print-center #print-graph {
     top: 50%;
     transform: translateY(-50%);
   }
 
-  .print-horizontal.print-right #export-graph {
+  .print-horizontal.print-right #print-graph {
     top: 83.3333%;
     transform: translateY(-50%);
   }

@@ -48,6 +48,17 @@ suite =
                     , Geometry.formatRate { beat = 0, column = 100 } { beat = 1000, column = 100 }
                     , Geometry.formatRate { beat = 0, column = 100 } { beat = 7, column = 200 }
                     ]
+        , Test.test "縦表示は横表示を時計回りに90度回した座標になる" <|
+            \_ ->
+                Expect.equal
+                    ( ( ( 416, 48 ), ( 32, 48 ) ), ( { beat = 0, column = 0 }, { beat = 0, column = 384 } ) )
+                    ( ( Geometry.toScreen Vertical 1.0 { beat = 0, column = 0 }
+                      , Geometry.toScreen Vertical 1.0 { beat = 0, column = 384 }
+                      )
+                    , ( Geometry.fromScreen Vertical 1.0 416 48
+                      , Geometry.fromScreen Vertical 1.0 32 48
+                      )
+                    )
         , Test.test "両表示・全倍率で座標変換と逆変換が元に戻り日差が変わらない" <|
             \_ ->
                 let

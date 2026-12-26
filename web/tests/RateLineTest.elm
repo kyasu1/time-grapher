@@ -54,13 +54,13 @@ suite =
                         RateLine.updateHandle 7 True (pt -50 500) [ line ]
                 in
                 Expect.equal [ { line | start = pt 0 384 } ] moved
-        , Test.test "矢印キーで縦横とも1ドット、Shiftで10ドット動く" <|
+        , Test.test "矢印キーで縦横とも1ドット、Shiftで10ドット動き、縦の右はcolumnが減る" <|
             \_ ->
                 Expect.equal
                     [ pt 1 100
                     , pt 10 100
-                    , pt 0 101
-                    , pt 0 110
+                    , pt 0 99
+                    , pt 0 90
                     , pt 1 100
                     , pt 10 100
                     ]
@@ -71,6 +71,24 @@ suite =
                     , RateLine.moveByKey Horizontal "ArrowRight" False (pt 0 100)
                     , RateLine.moveByKey Horizontal "ArrowRight" True (pt 0 100)
                     ]
+        , Test.test "縦表示で引いた線の日差は同じ2点の横表示と一致する" <|
+            \_ ->
+                let
+                    verticalLine =
+                        RateLine.create 1 Vertical 1.0
+                            (Geometry.fromScreen Vertical 1.0 224 48)
+                            (Geometry.fromScreen Vertical 1.0 404 1128)
+
+                    horizontalLine =
+                        RateLine.create 2 Horizontal 1.0
+                            (Geometry.fromScreen Horizontal 1.0 56 272)
+                            (Geometry.fromScreen Horizontal 1.0 1136 92)
+                in
+                Expect.equal
+                    ( Just "+20.0 秒/日", Just "+20.0 秒/日" )
+                    ( Maybe.map RateLine.label verticalLine
+                    , Maybe.map RateLine.label horizontalLine
+                    )
         , Test.test "測定線のラベルは小数1桁で、beat差8未満は —" <|
             \_ ->
                 Expect.equal ( "+20.0 秒/日", "—" )

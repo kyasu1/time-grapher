@@ -85,7 +85,7 @@ pointTransform : Orientation -> Float -> String
 pointTransform o s =
     case o of
         Vertical ->
-            "matrix(" ++ String.fromFloat s ++ " 0 0 1 " ++ String.fromFloat Geometry.side ++ " " ++ String.fromFloat Geometry.head ++ ")"
+            "matrix(" ++ String.fromFloat (-s) ++ " 0 0 1 " ++ String.fromFloat (Geometry.side + Geometry.maxColumn * s) ++ " " ++ String.fromFloat Geometry.head ++ ")"
 
         Horizontal ->
             "matrix(0 " ++ String.fromFloat s ++ " 1 0 56 " ++ String.fromFloat (Geometry.head + Geometry.side) ++ ")"
@@ -219,7 +219,7 @@ axisLabels o s =
         Horizontal ->
             [ Svg.text_
                 [ A.x "4"
-                , A.y (String.fromFloat (Geometry.head + Geometry.side - 8))
+                , A.y (String.fromFloat (Geometry.head + Geometry.side - 16))
                 , A.fontSize "11"
                 , A.fill redColor
                 , A.fontFamily "sans-serif"
@@ -245,7 +245,7 @@ axisLabels o s =
                     Geometry.graphWidth o s
             in
             [ Svg.text_
-                [ A.x (String.fromFloat (Geometry.side / 2))
+                [ A.x (String.fromFloat (w - Geometry.side / 2))
                 , A.y "56"
                 , A.fontSize "12"
                 , A.fill redColor
@@ -255,7 +255,7 @@ axisLabels o s =
                 ]
                 [ Svg.text "＋" ]
             , Svg.text_
-                [ A.x (String.fromFloat (w - Geometry.side / 2))
+                [ A.x (String.fromFloat (Geometry.side / 2))
                 , A.y "56"
                 , A.fontSize "12"
                 , A.fill blueColor
@@ -297,8 +297,8 @@ sideTickMarkers o s =
                         xRight =
                             Geometry.side + 384 * s
                     in
-                    [ triangle [ ( xLeft, y ), ( xLeft - 6, y - 4 ), ( xLeft - 6, y + 4 ) ] redColor
-                    , triangle [ ( xRight, y ), ( xRight + 6, y - 4 ), ( xRight + 6, y + 4 ) ] blueColor
+                    [ triangle [ ( xRight, y ), ( xRight + 6, y - 4 ), ( xRight + 6, y + 4 ) ] redColor
+                    , triangle [ ( xLeft, y ), ( xLeft - 6, y - 4 ), ( xLeft - 6, y + 4 ) ] blueColor
                     ]
 
                 Horizontal ->
@@ -336,22 +336,22 @@ sideTickLabels o s =
                             Geometry.side + 384 * s
                     in
                     [ Svg.text_
-                        [ A.x (String.fromFloat (xLeft - 8))
+                        [ A.x (String.fromFloat (xRight + 8))
                         , A.y (String.fromFloat y)
                         , A.fontSize "11"
                         , A.fill redColor
                         , A.fontFamily "sans-serif"
-                        , A.textAnchor "end"
+                        , A.textAnchor "start"
                         , A.dominantBaseline "middle"
                         ]
                         [ Svg.text ("+" ++ String.fromInt value) ]
                     , Svg.text_
-                        [ A.x (String.fromFloat (xRight + 8))
+                        [ A.x (String.fromFloat (xLeft - 8))
                         , A.y (String.fromFloat y)
                         , A.fontSize "11"
                         , A.fill blueColor
                         , A.fontFamily "sans-serif"
-                        , A.textAnchor "start"
+                        , A.textAnchor "end"
                         , A.dominantBaseline "middle"
                         ]
                         [ Svg.text ("-" ++ String.fromInt value) ]
@@ -370,7 +370,7 @@ sideTickLabels o s =
                     in
                     [ Svg.text_
                         [ A.x (String.fromFloat x)
-                        , A.y (String.fromFloat (yTop - 8))
+                        , A.y (String.fromFloat (yTop - 16))
                         , A.fontSize "11"
                         , A.fill redColor
                         , A.fontFamily "sans-serif"
@@ -412,7 +412,7 @@ endTickMarkers o s =
                 Vertical ->
                     let
                         x =
-                            Geometry.side + column * s
+                            Geometry.side + (Geometry.maxColumn - column) * s
 
                         y0 =
                             Geometry.head + 3000
@@ -457,7 +457,7 @@ endTickLabels o s =
             case o of
                 Vertical ->
                     Svg.text_
-                        [ A.x (String.fromFloat (Geometry.side + column * s))
+                        [ A.x (String.fromFloat (Geometry.side + (Geometry.maxColumn - column) * s))
                         , A.y (String.fromFloat (Geometry.head + 3000 + 14))
                         , A.fontSize "10"
                         , A.fill fill
@@ -545,18 +545,52 @@ rateLineLabel o s line =
         textWidth =
             labelWidth label
 
+        boxWidth =
+            textWidth + 6
+
+        boxHeight =
+            17
+
+        plot =
+            case o of
+                Vertical ->
+                    { left = Geometry.side
+                    , top = Geometry.head
+                    , right = Geometry.side + 384 * s
+                    , bottom = Geometry.head + 3000
+                    }
+
+                Horizontal ->
+                    { left = 56
+                    , top = Geometry.head + Geometry.side
+                    , right = 56 + 3000
+                    , bottom = Geometry.head + Geometry.side + 384 * s
+                    }
+
+        minX =
+            plot.left + 2
+
+        maxX =
+            max minX (plot.right - boxWidth - 2)
+
+        minY =
+            plot.top + 2
+
+        maxY =
+            max minY (plot.bottom - boxHeight - 2)
+
         boxX =
-            (x1 + x2) / 2 + 6
+            clamp minX maxX ((x1 + x2) / 2 + 6)
 
         boxY =
-            (y1 + y2) / 2 - 16
+            clamp minY maxY ((y1 + y2) / 2 - 16)
     in
     Svg.g []
         [ Svg.rect
             [ A.x (String.fromFloat boxX)
             , A.y (String.fromFloat boxY)
-            , A.width (String.fromFloat (textWidth + 6))
-            , A.height "17"
+            , A.width (String.fromFloat boxWidth)
+            , A.height (String.fromFloat boxHeight)
             , A.fill "#ffffff"
             , A.stroke lineRed
             , A.strokeWidth "0.5"

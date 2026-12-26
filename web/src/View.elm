@@ -8,6 +8,7 @@ import Html.Attributes as Attr
 import Html.Events as Events
 import Json.Decode
 import Msg exposing (Msg(..), SaveDialog)
+import PrintGraph
 import RateLine
 import Types exposing (Connection(..), EndReason(..), Measurement, Orientation(..), Phase(..), PrintPosition(..), RateLine, Settings, Warning)
 
@@ -36,7 +37,7 @@ type alias ViewModel =
 
 view : ViewModel -> Html.Html Msg
 view model =
-    Html.div [ Attr.class "min-h-screen bg-gray-100 text-gray-900" ]
+    Html.div [ Attr.class "app-root min-h-screen bg-gray-100 text-gray-900" ]
         [ headerView model
         , Html.main_
             [ Attr.class "screen-only flex flex-col gap-4 p-4 md:flex-row" ]
@@ -571,7 +572,9 @@ printArea model =
         [ Attr.id "print-area"
         , Attr.class ("print-only " ++ printClass model.settings)
         ]
-        [ Graph.exportView model.title model.settings model.measurement model.rateLines ]
+        [ Graph.exportView model.title model.settings model.measurement model.rateLines
+        , PrintGraph.view model.title model.settings model.measurement model.rateLines
+        ]
 
 
 printClass : Settings -> String

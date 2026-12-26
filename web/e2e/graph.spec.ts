@@ -100,7 +100,7 @@ test('+20 の合成データで beat 1080 の点が +20 の目盛りに一致す
       await page.getByLabel('縦', { exact: true }).check();
       await expect
         .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
-        .toContain('32 48');
+        .toContain('416 48');
     }
     return await page.evaluate((o) => {
       const svg = document.getElementById('graph') as unknown as SVGSVGElement;
@@ -126,10 +126,12 @@ test('+20 の合成データで beat 1080 の点が +20 の目盛りに一致す
       pt.y = 1080;
       const sp = pt.matrixTransform(ctm);
       const rect = tick.getBoundingClientRect();
+      const graphRect = svg.getBoundingClientRect();
       return {
         orientation: o,
         point: { x: sp.x, y: sp.y },
         tick: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
+        graphMidX: graphRect.left + graphRect.width / 2,
       };
     }, orientation);
   };
@@ -141,6 +143,8 @@ test('+20 の合成データで beat 1080 の点が +20 の目盛りに一致す
   const v = await measure('vertical');
   expect(v.error).toBeUndefined();
   expect(Math.abs(v.point!.y - v.tick!.y)).toBeLessThanOrEqual(2);
+  expect(v.tick!.x).toBeGreaterThan(v.graphMidX!);
+  expect(v.point!.x).toBeGreaterThan(v.graphMidX!);
 });
 
 test('測定線を作成して PNG を保存でき、寸法が倍率1.0の値と一致する', async ({ page }) => {
@@ -171,7 +175,7 @@ test('測定線を作成して PNG を保存でき、寸法が倍率1.0の値と
   await page.getByLabel('縦', { exact: true }).check();
   await expect
     .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
-    .toContain('32 48');
+    .toContain('416 48');
   await openSaveDialog(page);
   await page.locator('#save-filename').fill('vertical');
   const downloadPromise2 = page.waitForEvent('download');
@@ -183,7 +187,7 @@ test('測定線を作成して PNG を保存でき、寸法が倍率1.0の値と
   expect(png2.readUInt32BE(20)).toBe(3076);
 });
 
-test('縦横の両方で印刷 PDF が1ページになる', async ({ page }) => {
+test('印刷時は最上位要素が白背景で、横はA4横・縦はA4縦の1ページPDFになる', async ({ page }) => {
   await openApp(page);
   await replay(page, fixture('rate0.bin'));
 
@@ -191,16 +195,44 @@ test('縦横の両方で印刷 PDF が1ページになる', async ({ page }) => 
     const text = pdf.toString('latin1');
     return (text.match(/\/Type\s*\/Page\b(?!s)/g) ?? []).length;
   };
+  const mediaBox = (pdf: Buffer) => {
+    const text = pdf.toString('latin1');
+    const m = text.match(/\/MediaBox\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]/);
+    if (!m) throw new Error('MediaBox not found');
+    return { width: Number(m[3]) - Number(m[1]), height: Number(m[4]) - Number(m[2]) };
+  };
+
+  await page.emulateMedia({ media: 'print' });
+  const printStyles = await page.evaluate(() => {
+    const top = document.body.firstElementChild as HTMLElement | null;
+    const printGraph = document.getElementById('print-graph');
+    const exportGraph = document.getElementById('export-graph');
+    return {
+      topBg: top ? getComputedStyle(top).backgroundColor : null,
+      topMinHeight: top ? getComputedStyle(top).minHeight : null,
+      printGraphDisplay: printGraph ? getComputedStyle(printGraph).display : null,
+      exportGraphDisplay: exportGraph ? getComputedStyle(exportGraph).display : null,
+    };
+  });
+  expect(printStyles.topBg).toBe('rgb(255, 255, 255)');
+  expect(printStyles.topMinHeight).toBe('0px');
+  expect(printStyles.printGraphDisplay).not.toBe('none');
+  expect(printStyles.exportGraphDisplay).toBe('none');
+  await page.emulateMedia({ media: null });
 
   const horizontalPdf = await page.pdf({ printBackground: true, preferCSSPageSize: true });
   expect(countPages(horizontalPdf)).toBe(1);
+  const hBox = mediaBox(horizontalPdf);
+  expect(hBox.width).toBeGreaterThan(hBox.height);
 
   await page.getByLabel('縦', { exact: true }).check();
   await expect
     .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
-    .toContain('32 48');
+    .toContain('416 48');
   const verticalPdf = await page.pdf({ printBackground: true, preferCSSPageSize: true });
   expect(countPages(verticalPdf)).toBe(1);
+  const vBox = mediaBox(verticalPdf);
+  expect(vBox.height).toBeGreaterThan(vBox.width);
 });
 
 test('再読み込み後に設定が戻る', async ({ page }) => {
@@ -443,4 +475,234 @@ test('IME変換中のEnter/Escapeでは保存欄を閉じたり保存したり�
   });
   await page.waitForTimeout(200);
   await expect(page.locator('#save-filename')).toBeVisible();
+});
+
+
+async function measureOverlaps(page: Page, selector: string, clone: boolean) {
+  return await page.evaluate(
+    ({ selector, clone }) => {
+      const source = document.querySelector(selector) as SVGSVGElement | null;
+      if (!source) return { missing: true };
+      let svg = source;
+      let temp: SVGSVGElement | null = null;
+      if (clone) {
+        const copy = source.cloneNode(true) as SVGSVGElement;
+        copy.removeAttribute('id');
+        copy.style.position = 'fixed';
+        copy.style.left = '-100000px';
+        copy.style.top = '0';
+        copy.style.display = 'block';
+        document.body.appendChild(copy);
+        svg = copy;
+        temp = copy;
+      }
+      const textRects = Array.from(svg.querySelectorAll('text'))
+        .filter((t) => (t.textContent ?? '').trim() !== '')
+        .map((t) => ({ label: (t.textContent ?? '').trim(), rect: t.getBoundingClientRect() }));
+      const polygonRects = Array.from(svg.querySelectorAll('polygon')).map((p) =>
+        p.getBoundingClientRect(),
+      );
+      const intersects = (a: DOMRect, b: DOMRect) =>
+        a.width > 0 &&
+        b.width > 0 &&
+        a.left < b.right - 0.01 &&
+        b.left < a.right - 0.01 &&
+        a.top < b.bottom - 0.01 &&
+        b.top < a.bottom - 0.01;
+      const overlaps: string[] = [];
+      for (const t of textRects) {
+        for (const p of polygonRects) {
+          if (intersects(t.rect, p)) overlaps.push(`text/triangle: ${t.label}`);
+        }
+      }
+      for (let i = 0; i < textRects.length; i++) {
+        for (let j = i + 1; j < textRects.length; j++) {
+          if (intersects(textRects[i].rect, textRects[j].rect)) {
+            overlaps.push(`text/text: ${textRects[i].label} / ${textRects[j].label}`);
+          }
+        }
+      }
+      const svgRect = svg.getBoundingClientRect();
+      const clipped = textRects
+        .filter(
+          (t) =>
+            t.rect.left < svgRect.left - 0.5 ||
+            t.rect.right > svgRect.right + 0.5 ||
+            t.rect.top < svgRect.top - 0.5 ||
+            t.rect.bottom > svgRect.bottom + 0.5,
+        )
+        .map((t) => t.label);
+      if (temp) temp.remove();
+      return {
+        missing: false,
+        textCount: textRects.length,
+        polygonCount: polygonRects.length,
+        overlaps,
+        clipped,
+      };
+    },
+    { selector, clone },
+  );
+}
+
+test('画面・PNG・印刷の縦横で、文字と三角が重ならず、はみ出しもない', async ({ page }) => {
+  await openApp(page);
+  await replay(page, fixture('rate_plus20.bin'));
+  await expect
+    .poll(async () => (await page.locator('#graph').textContent()) ?? '')
+    .toContain('F=6.0');
+
+  const overlay = page.locator('#graph-overlay');
+  const box = await overlay.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + 100, box!.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + 320, box!.y + 220, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('aside li').filter({ hasText: '秒/日' })).toHaveCount(1);
+
+  for (const orientation of ['horizontal', 'vertical'] as const) {
+    if (orientation === 'vertical') {
+      await page.getByLabel('縦', { exact: true }).check();
+      await expect
+        .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+        .toContain('416 48');
+    }
+
+    const screen = await measureOverlaps(page, '#graph', false);
+    expect(screen.missing, `${orientation} screen`).toBeFalsy();
+    expect(screen.overlaps, `${orientation} screen overlaps`).toEqual([]);
+    expect(screen.clipped, `${orientation} screen clipped`).toEqual([]);
+
+    const exported = await measureOverlaps(page, '#export-graph', true);
+    expect(exported.missing, `${orientation} export`).toBeFalsy();
+    expect(exported.overlaps, `${orientation} export overlaps`).toEqual([]);
+    expect(exported.clipped, `${orientation} export clipped`).toEqual([]);
+
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('#print-graph')).toBeVisible();
+    const printed = await measureOverlaps(page, '#print-graph', false);
+    expect(printed.missing, `${orientation} print`).toBeFalsy();
+    expect(printed.overlaps, `${orientation} print overlaps`).toEqual([]);
+    expect(printed.clipped, `${orientation} print clipped`).toEqual([]);
+    await page.emulateMedia({ media: 'screen' });
+  }
+});
+
+test('印刷用SVGの文字サイズが基準以上で、三角が文字に合わせて大きい', async ({ page }) => {
+  await openApp(page);
+  await replay(page, fixture('rate_plus20.bin'));
+  await expect
+    .poll(async () => (await page.locator('#graph').textContent()) ?? '')
+    .toContain('F=6.0');
+
+  const overlay = page.locator('#graph-overlay');
+  const box = await overlay.boundingBox();
+  await page.mouse.move(box!.x + 100, box!.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + 320, box!.y + 220, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('aside li').filter({ hasText: '秒/日' })).toHaveCount(1);
+
+  const screenTriangle = await page
+    .locator('#graph polygon')
+    .first()
+    .evaluate((el) => el.getBoundingClientRect().height);
+
+  for (const orientation of ['horizontal', 'vertical'] as const) {
+    if (orientation === 'vertical') {
+      await page.getByLabel('縦', { exact: true }).check();
+      await expect
+        .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+        .toContain('416 48');
+    }
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('#print-graph')).toBeVisible();
+    const sizes = await page.evaluate(() => {
+      const svg = document.getElementById('print-graph') as unknown as SVGSVGElement;
+      if (!svg) return null;
+      const rect = svg.getBoundingClientRect();
+      const vb = svg.viewBox.baseVal;
+      const pxPerUnit = rect.width / vb.width;
+      const toPt = (el: Element) => {
+        const raw = el.getAttribute('font-size');
+        const value = raw !== null ? parseFloat(raw) : parseFloat(getComputedStyle(el).fontSize);
+        return value * pxPerUnit * (72 / 96);
+      };
+      const byKind = (kind: string) =>
+        Array.from(svg.querySelectorAll(`[data-print-kind="${kind}"]`)).map(toPt);
+      const triangleHeights = Array.from(svg.querySelectorAll('polygon')).map(
+        (p) => p.getBoundingClientRect().height * (25.4 / 96),
+      );
+      return {
+        title: byKind('title'),
+        condition: byKind('condition'),
+        side: byKind('side'),
+        end: byKind('end'),
+        rate: byKind('rate'),
+        triangleHeightMm: Math.max(0, ...triangleHeights),
+      };
+    });
+    expect(sizes, orientation).not.toBeNull();
+    expect(sizes!.title.length, orientation).toBeGreaterThan(0);
+    expect(sizes!.condition.length, orientation).toBeGreaterThan(0);
+    expect(sizes!.side.length, orientation).toBeGreaterThan(0);
+    expect(sizes!.end.length, orientation).toBeGreaterThan(0);
+    expect(sizes!.rate.length, orientation).toBeGreaterThan(0);
+    expect(Math.min(...sizes!.title), `${orientation} title`).toBeGreaterThanOrEqual(9);
+    expect(Math.min(...sizes!.condition), `${orientation} condition`).toBeGreaterThanOrEqual(8);
+    expect(Math.min(...sizes!.side), `${orientation} side`).toBeGreaterThanOrEqual(6);
+    expect(Math.min(...sizes!.end), `${orientation} end`).toBeGreaterThanOrEqual(5);
+    expect(Math.min(...sizes!.rate), `${orientation} rate`).toBeGreaterThanOrEqual(6);
+    expect(sizes!.triangleHeightMm, `${orientation} triangle`).toBeGreaterThan(
+      screenTriangle * (25.4 / 96),
+    );
+    await page.emulateMedia({ media: 'screen' });
+  }
+});
+
+test('縦表示は＋が右・−が左で、終端目盛りは左から−7…0…+7の順', async ({ page }) => {
+  await openApp(page);
+  await replay(page, fixture('rate_plus20.bin'));
+  await expect
+    .poll(async () => (await page.locator('#graph').textContent()) ?? '')
+    .toContain('F=6.0');
+  await page.getByLabel('縦', { exact: true }).check();
+  await expect
+    .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+    .toContain('416 48');
+
+  const positions = await page.evaluate(() => {
+    const svg = document.getElementById('graph') as unknown as SVGSVGElement;
+    const rect = svg.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const texts = Array.from(svg.querySelectorAll('text'));
+    const centerOf = (label: string) => {
+      const el = texts.find((t) => t.textContent === label);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return r.left + r.width / 2;
+    };
+    return {
+      centerX,
+      plus20: centerOf('+20'),
+      minus20: centerOf('-20'),
+      axisPlus: centerOf('＋'),
+      axisMinus: centerOf('－'),
+      endMinus7: centerOf('-7'),
+      end0: centerOf('0'),
+      endPlus7: centerOf('+7'),
+    };
+  });
+  expect(positions.plus20).not.toBeNull();
+  expect(positions.minus20).not.toBeNull();
+  expect(positions.plus20!).toBeGreaterThan(positions.centerX);
+  expect(positions.minus20!).toBeLessThan(positions.centerX);
+  expect(positions.axisPlus!).toBeGreaterThan(positions.centerX);
+  expect(positions.axisMinus!).toBeLessThan(positions.centerX);
+  expect(positions.endMinus7).not.toBeNull();
+  expect(positions.end0).not.toBeNull();
+  expect(positions.endPlus7).not.toBeNull();
+  expect(positions.endMinus7!).toBeLessThan(positions.end0!);
+  expect(positions.end0!).toBeLessThan(positions.endPlus7!);
 });

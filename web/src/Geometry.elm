@@ -71,7 +71,7 @@ toScreen : Orientation -> Float -> Point -> ( Float, Float )
 toScreen o s p =
     case o of
         Vertical ->
-            ( side + p.column * s, head + p.beat )
+            ( side + (maxColumn - p.column) * s, head + p.beat )
 
         Horizontal ->
             ( 56 + p.beat, head + side + p.column * s )
@@ -83,7 +83,7 @@ fromScreen o s x y =
         Vertical ->
             clampPoint
                 { beat = y - head
-                , column = (x - side) / s
+                , column = maxColumn - (x - side) / s
                 }
 
         Horizontal ->

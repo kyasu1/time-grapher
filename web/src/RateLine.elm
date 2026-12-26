@@ -146,10 +146,10 @@ moveByKey orientation key shift point =
         delta =
             case ( orientation, key ) of
                 ( Vertical, "ArrowRight" ) ->
-                    ( 0, step )
+                    ( 0, -step )
 
                 ( Vertical, "ArrowLeft" ) ->
-                    ( 0, -step )
+                    ( 0, step )
 
                 ( Vertical, "ArrowDown" ) ->
                     ( step, 0 )
