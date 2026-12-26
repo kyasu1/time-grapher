@@ -91,9 +91,18 @@ encodeSetDocumentTitle title =
 decodeFlags : Decode.Decoder Flags
 decodeFlags =
     Decode.map3 Flags
-        (Decode.field "serialSupported" Decode.bool)
-        (Decode.field "grantedPortCount" Decode.int)
-        (Decode.field "settings" (Decode.nullable Settings.decode))
+        (fieldOr "serialSupported" Decode.bool False)
+        (fieldOr "grantedPortCount" Decode.int 0)
+        (fieldOr "settings" (Decode.nullable Settings.decode) Nothing)
+
+
+fieldOr : String -> Decode.Decoder a -> a -> Decode.Decoder a
+fieldOr key decoder fallback =
+    Decode.oneOf
+        [ Decode.maybe (Decode.field key decoder)
+            |> Decode.map (Maybe.withDefault fallback)
+        , Decode.succeed fallback
+        ]
 
 
 type FromJs
@@ -116,7 +125,11 @@ decodeFromJs =
                     "connection" ->
                         Decode.map2 ConnectionState
                             (Decode.field "state" Decode.string)
-                            (Decode.field "reason" (Decode.nullable Decode.string))
+                            (Decode.oneOf
+                                [ Decode.field "reason" (Decode.nullable Decode.string)
+                                , Decode.succeed Nothing
+                                ]
+                            )
 
                     "bytes" ->
                         Decode.map Bytes (Decode.field "bytes" (Decode.list Decode.int))

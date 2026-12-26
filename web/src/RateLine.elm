@@ -52,7 +52,7 @@ nearestHandle orientation scale screenX screenY lines =
                 d =
                     dist screenX screenY handleX handleY
             in
-            if d < 12 then
+            if d <= 12 then
                 Just
                     ( { dist = d
                       , handle =

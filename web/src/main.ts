@@ -3,12 +3,20 @@ import { Elm } from './Main.elm';
 import { Serial } from './serial';
 import { Capture, captureFilename } from './capture';
 import { svgToPngBlob, downloadPng, copyPng, printGraph } from './export';
+import { decodeShiftJis } from './text';
 
 const appEl = document.getElementById('app')!;
 const capture = new Capture();
 
+let app: {
+  ports: {
+    fromJs: { send: (msg: unknown) => void };
+    toJs: { subscribe: (callback: (value: unknown) => void) => void };
+  };
+};
+
 function send(msg: Record<string, unknown>): void {
-  app.ports.fromJs.send(msg);
+  app?.ports.fromJs.send(msg);
 }
 
 const serial = new Serial(capture, {
@@ -21,14 +29,62 @@ const serial = new Serial(capture, {
 
 function loadSettings(): unknown {
   try {
-    const raw = localStorage.getItem('time-grapher:settings');
+    const raw = localStorage.getItem('time-grapher.settings');
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-const app = Elm.Main.init({
+function saveSettings(settings: unknown): void {
+  try {
+    localStorage.setItem('time-grapher.settings', JSON.stringify(settings));
+  } catch {
+    /* localStorage が使えなくても動作を続ける */
+  }
+}
+
+async function exportPng(action: string, filename: unknown): Promise<void> {
+  const failCode = action === 'copy' ? 'copy-failed' : 'export-failed';
+  try {
+    const svg = document.getElementById('export-graph') as unknown as SVGSVGElement | null;
+    if (!svg) {
+      send({ tag: 'error', code: failCode });
+      return;
+    }
+    if (action === 'save') {
+      const name = typeof filename === 'string' && filename ? filename : 'time-grapher.png';
+      const blob = await svgToPngBlob(svg);
+      await downloadPng(blob, name);
+    } else if (action === 'copy') {
+      await copyPng(svg);
+    } else {
+      send({ tag: 'error', code: failCode });
+      return;
+    }
+    send({ tag: 'exportDone', action });
+  } catch {
+    send({ tag: 'error', code: failCode });
+  }
+}
+
+function saveCapture(): void {
+  const bytes = capture.bytes();
+  const blob = new Blob([bytes as BlobPart], { type: 'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = captureFilename();
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+app = Elm.Main.init({
   node: appEl,
   flags: {
     serialSupported: Serial.supported(),
@@ -37,91 +93,127 @@ const app = Elm.Main.init({
   },
 });
 
-app.ports.toJs.subscribe(async (msg: Record<string, unknown>) => {
-  const tag = msg.tag as string;
-  try {
-    switch (tag) {
-      case 'connect':
-        await serial.connect(msg.mode === 'granted' ? 'granted' : 'request');
-        break;
-      case 'disconnect':
-        await serial.disconnect();
-        break;
-      case 'decodeText': {
-        const bytes = new Uint8Array(msg.bytes as number[]);
-        const text = new TextDecoder('shift_jis').decode(bytes);
-        send({ tag: 'textDecoded', measurementId: msg.measurementId, text });
-        break;
+app.ports.toJs.subscribe((value: unknown) => {
+  const msg = value as Record<string, unknown>;
+  const tag = String(msg.tag ?? '');
+  switch (tag) {
+    case 'connect':
+      // requestPort() がユーザー操作内で同期的に呼ばれるよう、そのまま呼ぶ。
+      void serial.connect(msg.mode === 'granted' ? 'granted' : 'request');
+      break;
+    case 'disconnect':
+      void serial.disconnect();
+      break;
+    case 'decodeText': {
+      const bytes = Uint8Array.from(msg.bytes as number[]);
+      let text = '';
+      try {
+        text = decodeShiftJis(bytes);
+      } catch {
+        text = '';
       }
-      case 'saveSettings':
-        localStorage.setItem('time-grapher:settings', JSON.stringify(msg.settings));
-        break;
-      case 'exportPng': {
-        const svg = document.getElementById('export-graph') as unknown as SVGSVGElement | null;
-        if (!svg) {
-          send({ tag: 'error', code: 'export-failed' });
-          break;
-        }
-        try {
-          if (msg.action === 'save') {
-            await downloadPng(await svgToPngBlob(svg), `${(msg.filename as string) || 'time-grapher'}.png`);
-          } else {
-            await copyPng(svg);
-          }
-          send({ tag: 'exportDone', action: msg.action });
-        } catch {
-          send({ tag: 'error', code: 'export-failed' });
-        }
-        break;
-      }
-      case 'print':
-        printGraph();
-        break;
-      case 'saveCapture': {
-        const blob = new Blob([capture.bytes() as BlobPart], { type: 'application/octet-stream' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = captureFilename();
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-        break;
-      }
-      case 'clearCapture':
-        capture.clear();
-        send({ tag: 'captureSize', bytes: 0, full: false });
-        break;
-      case 'setDocumentTitle':
-        document.title = (msg.title as string) || 'Time Grapher';
-        break;
+      send({ tag: 'textDecoded', measurementId: msg.measurementId, text });
+      break;
     }
-  } catch {
-    send({ tag: 'error', code: 'export-failed' });
+    case 'saveSettings':
+      saveSettings(msg.settings);
+      break;
+    case 'exportPng':
+      void exportPng(String(msg.action), msg.filename);
+      break;
+    case 'print':
+      printGraph();
+      break;
+    case 'saveCapture':
+      saveCapture();
+      break;
+    case 'clearCapture':
+      capture.clear();
+      send({ tag: 'captureSize', bytes: 0, full: false });
+      break;
+    case 'setDocumentTitle':
+      document.title =
+        typeof msg.title === 'string' && msg.title.length > 0 ? msg.title : 'Time Grapher';
+      break;
+    default:
+      console.warn('unknown toJs tag', tag);
   }
 });
 
-// Pointer capture delegation
+// SVG ハンドルへのドラッグ中のポインターキャプチャを TypeScript の委譲リスナーで行う。
 document.addEventListener('pointerdown', (e) => {
-  const overlay = (e.target as HTMLElement).closest('#graph-overlay');
-  if (overlay) overlay.setPointerCapture(e.pointerId);
+  const target = e.target as Element | null;
+  const overlay = target?.closest?.('#graph-overlay') as HTMLElement | null;
+  if (overlay && typeof overlay.setPointerCapture === 'function') {
+    try {
+      overlay.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  }
 });
 
-// Keyboard shortcuts: Ctrl/Cmd+S save, C copy, P print
+// 同じファイルを続けて再生できるよう、選択後に file input の値を空にする。
+document.addEventListener('change', (e) => {
+  const target = e.target as HTMLInputElement | null;
+  if (target && target.tagName === 'INPUT' && target.type === 'file') {
+    window.setTimeout(() => {
+      target.value = '';
+    }, 0);
+  }
+});
+
+// 保存欄の入力欄がフォーカスされたら全選択する。
+document.addEventListener('focusin', (e) => {
+  const target = e.target as HTMLInputElement | null;
+  if (target && target.id === 'save-filename' && typeof target.select === 'function') {
+    target.select();
+  }
+});
+
+// ショートカットと、測定線ハンドル上の矢印キーの既定動作を抑止する。
 document.addEventListener('keydown', (e) => {
-  const target = e.target as HTMLElement;
-  if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
+  if (e.key === 'Escape') {
+    const cancel = document.getElementById('save-cancel');
+    if (cancel instanceof HTMLButtonElement) {
+      e.preventDefault();
+      cancel.click();
+      return;
+    }
+  }
+
+  const target = e.target as HTMLElement | null;
+  if (
+    target &&
+    typeof target.closest === 'function' &&
+    target.closest('[data-rate-handle]') &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)
+  ) {
+    e.preventDefault();
+  }
+
   const mod = e.ctrlKey || e.metaKey;
-  if (!mod) return;
-  if (e.key === 's') {
+  if (!mod || e.altKey) return;
+  const key = e.key.toLowerCase();
+  const editing =
+    !!target &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.isContentEditable);
+
+  if (key === 's') {
     e.preventDefault();
     send({ tag: 'shortcut', action: 'save' });
-  } else if (e.key === 'c') {
-    e.preventDefault();
-    send({ tag: 'shortcut', action: 'copy' });
-  } else if (e.key === 'p') {
+  } else if (key === 'p') {
     e.preventDefault();
     send({ tag: 'shortcut', action: 'print' });
+  } else if (key === 'c') {
+    const selection = window.getSelection()?.toString() ?? '';
+    if (editing || selection.length > 0) return;
+    e.preventDefault();
+    send({ tag: 'shortcut', action: 'copy' });
   }
 });

@@ -72,6 +72,7 @@ const fixtures = {
   'rate_plus60.bin': telegram({ rates: 60, rows: 40, textBytes: defaultText }),
   'two_lines.bin': telegram({ rates: [20, -20], rows: 40, textBytes: defaultText }),
   'short100.bin': telegram({ rates: 0, rows: 100, textBytes: defaultText }),
+  'full375.bin': telegram({ rates: 0, rows: 375, textBytes: defaultText }),
   'no_trailer.bin': telegram({ rates: 0, rows: 10, textBytes: defaultText, end: false }),
   'japanese.bin': telegram({ rates: 0, rows: 10, textBytes: japaneseText }),
   'two_measurements.bin': Uint8Array.from([

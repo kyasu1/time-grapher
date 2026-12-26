@@ -1,10 +1,105 @@
 @import "tailwindcss";
 
+:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+[data-rate-handle]:focus {
+  outline: none;
+  stroke: #1d4ed8;
+  stroke-width: 3;
+}
+
+.print-only {
+  display: none;
+}
+
 @page {
+  size: A4 portrait;
   margin: 10mm;
 }
 
 @media print {
-  .screen-only { display: none !important; }
-  .print-only { display: block !important; }
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    height: auto !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  #app,
+  #app > div {
+    background: #ffffff !important;
+    min-height: 0 !important;
+  }
+
+  .screen-only {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  #print-area {
+    position: relative;
+    width: 190mm;
+    height: 277mm;
+    overflow: hidden;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #print-area #export-graph {
+    position: absolute;
+    display: block;
+  }
+
+  .print-vertical #export-graph {
+    height: 270mm;
+    width: auto;
+    max-width: 190mm;
+    top: 0;
+  }
+
+  .print-vertical.print-left #export-graph {
+    left: 16.6667%;
+    transform: translateX(-50%);
+  }
+
+  .print-vertical.print-center #export-graph {
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .print-vertical.print-right #export-graph {
+    left: 83.3333%;
+    transform: translateX(-50%);
+  }
+
+  .print-horizontal #export-graph {
+    width: 190mm;
+    height: auto;
+    max-height: 277mm;
+    left: 0;
+  }
+
+  .print-horizontal.print-left #export-graph {
+    top: 16.6667%;
+    transform: translateY(-50%);
+  }
+
+  .print-horizontal.print-center #export-graph {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+
+  .print-horizontal.print-right #export-graph {
+    top: 83.3333%;
+    transform: translateY(-50%);
+  }
 }

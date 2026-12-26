@@ -1,0 +1,235 @@
+module MainTest exposing (suite)
+
+import Array
+import Expect
+import Main exposing (Model)
+import Msg exposing (Msg(..))
+import Ports exposing (FromJs(..))
+import Test exposing (Test)
+import Time
+import Types exposing (Connection(..), EndReason(..), Phase(..))
+
+
+rowBytes : List Int
+rowBytes =
+    [ 0x1D, 0x2A, 0x30, 0x01 ]
+        ++ List.repeat 192 0
+        ++ [ 0x80 ]
+        ++ List.repeat 191 0
+        ++ [ 0x1D, 0x2F, 0x00 ]
+
+
+endBytes : List Int
+endBytes =
+    [ 0x1D, 0x2F, 0x00, 0x1B, 0x40, 0x41, 0x00, 0x0A ]
+
+
+flags : Ports.Flags
+flags =
+    { serialSupported = True, grantedPortCount = 0, settings = Nothing }
+
+
+startModel : Model
+startModel =
+    Tuple.first (Main.initModel flags)
+
+
+step : Msg -> Model -> Model
+step msg model =
+    Tuple.first (Main.update msg model)
+
+
+connected : Model -> Model
+connected model =
+    step (FromJs (ConnectionState "connected" Nothing)) model
+
+
+armed : Model -> Model
+armed model =
+    model |> step WaitPressed
+
+
+measuring : Model -> Model
+measuring model =
+    model
+        |> connected
+        |> armed
+        |> step (FromJs (Bytes rowBytes))
+
+
+suite : Test
+suite =
+    Test.describe "Main"
+        [ Test.test "2回目の測定で measurementId が増え、前の測定線と条件が消える" <|
+            \_ ->
+                let
+                    m1 =
+                        measuring startModel
+
+                    id1 =
+                        m1.currentMeasurementId
+
+                    m2 =
+                        m1
+                            |> step (FromJs (Bytes endBytes))
+                            |> step (FromJs (TextDecoded id1 " No.00/00_00:10:28_+27C3  F=5.0"))
+
+                    withLine =
+                        m2
+                            |> step (PointerDown 56 180)
+                            |> step (PointerMove 156 180)
+                            |> step PointerUp
+
+                    m3 =
+                        withLine
+                            |> step WaitPressed
+                            |> step (FromJs (Bytes rowBytes))
+                in
+                Expect.equal
+                    ( ( True, True )
+                    , ( True, "", 0 )
+                    , ( 1, Measuring )
+                    )
+                    ( ( id1 > 0, m3.currentMeasurementId > id1 )
+                    , ( withLine.measurement.condition /= "" && List.length withLine.rateLines == 1, m3.measurement.condition, List.length m3.rateLines )
+                    , ( Array.length m3.measurement.rows, m3.measurement.phase )
+                    )
+        , Test.test "未接続からの待機は接続完了で Armed になり、失敗・キャンセルで元に戻る" <|
+            \_ ->
+                let
+                    m0 =
+                        startModel
+
+                    m1 =
+                        step WaitPressed m0
+
+                    m2 =
+                        step (FromJs (ConnectionState "connected" Nothing)) m1
+
+                    ended =
+                        measuring m0
+                            |> step (FromJs (Bytes endBytes))
+                            |> step (FromJs (ConnectionState "disconnected" Nothing))
+
+                    waiting =
+                        step WaitPressed ended
+
+                    cancelled =
+                        step (FromJs (ConnectionState "disconnected" (Just "NotFoundError"))) (step WaitPressed ended)
+                in
+                Expect.equal
+                    ( ( Disconnected, Connecting, Armed ), ( Ended StoppedEarly, Ended StoppedEarly ) )
+                    ( ( m0.connection, m1.connection, m2.measurement.phase )
+                    , ( waiting.measurement.phase, cancelled.measurement.phase )
+                    )
+        , Test.test "保存欄を開いたまま新測定が始まると欄を閉じて通知する" <|
+            \_ ->
+                let
+                    m1 =
+                        measuring startModel
+                            |> step (FromJs (Bytes endBytes))
+                            |> step (OpenSaveDialog Time.utc (Time.millisToPosix 0))
+
+                    opened =
+                        m1.saveDialog
+
+                    afterStart =
+                        m1
+                            |> step WaitPressed
+                            |> step (FromJs (Bytes rowBytes))
+                in
+                Expect.equal
+                    ( True, Nothing, Just "新しい測定が始まったため、保存を中止しました" )
+                    ( opened /= Nothing, afterStart.saveDialog, afterStart.notice )
+        , Test.test "659秒では続き、660秒で TimedOut になりその後の行と終了部は無視される" <|
+            \_ ->
+                let
+                    t0 =
+                        Time.millisToPosix 0
+
+                    started =
+                        measuring startModel |> step (BeatTime t0)
+
+                    at659 =
+                        step (Tick (Time.millisToPosix (659 * 1000))) started
+
+                    at660 =
+                        step (Tick (Time.millisToPosix (660 * 1000))) at659
+
+                    afterBytes =
+                        at660 |> step (FromJs (Bytes rowBytes)) |> step (FromJs (Bytes endBytes))
+                in
+                Expect.equal
+                    ( ( Measuring, Ended TimedOut ), ( 1, Ended TimedOut ) )
+                    ( ( at659.measurement.phase, at660.measurement.phase )
+                    , ( Array.length afterBytes.measurement.rows, afterBytes.measurement.phase )
+                    )
+        , Test.test "10秒の途切れで注意を出し、次の行で消す" <|
+            \_ ->
+                let
+                    t0 =
+                        Time.millisToPosix 0
+
+                    started =
+                        measuring startModel |> step (BeatTime t0)
+
+                    at9 =
+                        step (Tick (Time.millisToPosix 9000)) started
+
+                    at10 =
+                        step (Tick (Time.millisToPosix 10000)) at9
+
+                    afterRow =
+                        step (FromJs (Bytes rowBytes)) at10
+                in
+                Expect.equal ( ( False, True ), ( Measuring, False ) )
+                    ( ( at9.stale, at10.stale ), ( at10.measurement.phase, afterRow.stale ) )
+        , Test.test "保存名の初期値は現地時刻の yyyyMMdd_HHmmss" <|
+            \_ ->
+                Expect.equal
+                    ( "19700101_000000", "19700101_090000" )
+                    ( Main.formatTimestamp Time.utc (Time.millisToPosix 0)
+                    , Main.formatTimestamp (Time.customZone 540 []) (Time.millisToPosix 0)
+                    )
+        , Test.test "禁止文字を置換し、前後の空白と末尾のドットを除き、空なら初期値" <|
+            \_ ->
+                Expect.equal
+                    [ "abc_def"
+                    , "foo"
+                    , "a_b"
+                    , "時計_テスト"
+                    , "initial"
+                    ]
+                    [ Main.sanitizeFilename "initial" "  abc/def  "
+                    , Main.sanitizeFilename "initial" "  foo...  "
+                    , Main.sanitizeFilename "initial" ("a" ++ String.fromChar (Char.fromCode 1) ++ "b")
+                    , Main.sanitizeFilename "initial" "時計/テスト"
+                    , Main.sanitizeFilename "initial" "  ...  "
+                    ]
+        , Test.test ".png を重ねない" <|
+            \_ ->
+                Expect.equal
+                    [ "foo.png", "foo.png", "foo.PNG" ]
+                    [ Main.finalFilename "initial" "foo"
+                    , Main.finalFilename "initial" "foo.png"
+                    , Main.finalFilename "initial" "foo.PNG"
+                    ]
+        , Test.test "測定条件は制御文字と前後の空白を除き、内部は保つ" <|
+            \_ ->
+                Expect.equal
+                    "No.00/00_00:10:28_+27C3  F=5.0"
+                    (Main.normalizeCondition " \u{0000}No.00/00_00:10:28_+27C3  F=5.0\u{0000} ")
+        , Test.test "打点なし F=0.0 の表示判定" <|
+            \_ ->
+                Expect.equal ( True, False, False )
+                    ( Main.showNoBeats
+                        { phase = Ended StoppedEarly, rows = Array.empty, condition = "F=0.0", warnings = [] }
+                        False
+                    , Main.showNoBeats
+                        { phase = Ended StoppedEarly, rows = Array.empty, condition = "F=5.0", warnings = [] }
+                        False
+                    , Main.showNoBeats
+                        { phase = Ended StoppedEarly, rows = Array.empty, condition = "F=0.0", warnings = [] }
+                        True
+                    )
+        ]

@@ -3,12 +3,36 @@ module Graph exposing (view, exportView, pointTransform, errorText)
 import Array
 import Geometry
 import Html
-import Html.Attributes as Attr
+import Html.Attributes as HAttr
+import Json.Decode
+import Msg exposing (Msg(..))
+import RateLine
 import Svg
-import Svg.Attributes as SAttr
+import Svg.Attributes as A
+import Svg.Events
 import Svg.Keyed as Keyed
 import Svg.Lazy as Lazy
 import Types exposing (Measurement, Orientation(..), Point, RateLine, Settings)
+
+
+redColor : String
+redColor =
+    "#c00000"
+
+
+blueColor : String
+blueColor =
+    "#0000b3"
+
+
+blackColor : String
+blackColor =
+    "#000000"
+
+
+lineRed : String
+lineRed =
+    "red"
 
 
 errorText : String -> String
@@ -50,6 +74,9 @@ errorText code =
         "gs-unknown" ->
             "未知の GS 命令がありました。"
 
+        "text-overflow" ->
+            "終了テキストが256バイトを超えた部分は捨てられました。"
+
         _ ->
             code
 
@@ -64,27 +91,8 @@ pointTransform o s =
             "matrix(0 " ++ String.fromFloat s ++ " 1 0 56 " ++ String.fromFloat (Geometry.head + Geometry.side) ++ ")"
 
 
-view : String -> Settings -> Measurement -> List RateLine -> Html.Html msg
-view title settings m lines =
-    svgWith id_ settings m lines title
-
-
-id_ : String
-id_ =
-    "graph"
-
-
-exportView : String -> Settings -> Measurement -> List RateLine -> Html.Html msg
-exportView title settings m lines =
-    let
-        exportSettings =
-            { settings | scale = 1.0 }
-    in
-    svgWith "export-graph" exportSettings m lines title
-
-
-svgWith : String -> Settings -> Measurement -> List RateLine -> String -> Html.Html msg
-svgWith id settings m lines title =
+view : String -> Settings -> Measurement -> List RateLine -> Maybe RateLine -> Html.Html Msg
+view title settings m lines preview =
     let
         o =
             settings.orientation
@@ -98,151 +106,387 @@ svgWith id settings m lines title =
         h =
             Geometry.graphHeight o s
 
+        content =
+            commonContent o s settings.showTicks w h title m
+                ++ (if settings.showRateLines then
+                        List.map (rateLineInteractive o s) lines
+                            ++ (case preview of
+                                    Just line ->
+                                        [ rateLineVisual o s line, rateLineLabel o s line ]
+
+                                    Nothing ->
+                                        []
+                               )
+
+                    else
+                        []
+                   )
     in
     Svg.svg
-        [ SAttr.id id
-        , SAttr.width (String.fromFloat w)
-        , SAttr.height (String.fromFloat h)
-        , SAttr.viewBox ("0 0 " ++ String.fromFloat w ++ " " ++ String.fromFloat h)
-        , SAttr.style "background:white;display:block"
+        [ A.id "graph"
+        , A.width (String.fromFloat w)
+        , A.height (String.fromFloat h)
+        , A.viewBox ("0 0 " ++ String.fromFloat w ++ " " ++ String.fromFloat h)
+        , A.style "display:block"
         ]
-        (titleText title m.condition ++ tickViews settings ++ [ pointsLayer settings m, rateLineLayer settings lines ])
+        content
 
 
-titleText : String -> String -> List (Svg.Svg msg)
-titleText title condition =
-    [ Svg.text_
-        [ SAttr.x "60"
-        , SAttr.y "24"
-        , SAttr.fontSize "16"
-        , SAttr.fill "black"
-        , SAttr.fontFamily "sans-serif"
+exportView : String -> Settings -> Measurement -> List RateLine -> Html.Html msg
+exportView title settings m lines =
+    let
+        exportSettings =
+            { settings | scale = 1.0 }
+
+        o =
+            exportSettings.orientation
+
+        s =
+            exportSettings.scale
+
+        w =
+            Geometry.graphWidth o s
+
+        h =
+            Geometry.graphHeight o s
+
+        content =
+            commonContent o s exportSettings.showTicks w h title m
+                ++ (if exportSettings.showRateLines then
+                        List.map (rateLineExport o s) lines
+
+                    else
+                        []
+                   )
+    in
+    Svg.svg
+        [ A.id "export-graph"
+        , A.width (String.fromFloat w)
+        , A.height (String.fromFloat h)
+        , A.viewBox ("0 0 " ++ String.fromFloat w ++ " " ++ String.fromFloat h)
+        , A.style "display:block;background:white"
+        ]
+        content
+
+
+commonContent : Orientation -> Float -> Bool -> Float -> Float -> String -> Measurement -> List (Svg.Svg msg)
+commonContent o s showLabels w h title m =
+    [ Svg.rect
+        [ A.x "0"
+        , A.y "0"
+        , A.width (String.fromFloat w)
+        , A.height (String.fromFloat h)
+        , A.fill "#ffffff"
+        ]
+        []
+    , Svg.text_
+        [ A.x "12"
+        , A.y "22"
+        , A.fontSize "16"
+        , A.fill blackColor
+        , A.fontFamily "sans-serif"
+        , A.xmlSpace "preserve"
         ]
         [ Svg.text title ]
     , Svg.text_
-        [ SAttr.x "60"
-        , SAttr.y "44"
-        , SAttr.fontSize "13"
-        , SAttr.fill "black"
-        , SAttr.fontFamily "sans-serif"
+        [ A.x "12"
+        , A.y "41"
+        , A.fontSize "13"
+        , A.fill blackColor
+        , A.fontFamily "sans-serif"
+        , A.xmlSpace "preserve"
         ]
-        [ Svg.text condition ]
+        [ Svg.text m.condition ]
     ]
+        ++ tickMarkers o s
+        ++ (if showLabels then tickLabels o s else [])
+        ++ [ pointsLayer o s m ]
 
 
-tickViews : Settings -> List (Svg.Svg msg)
-tickViews settings =
-    if settings.showTicks then
-        sideTickViews settings.orientation settings.scale ++ endTickViews settings.orientation settings.scale
+tickMarkers : Orientation -> Float -> List (Svg.Svg msg)
+tickMarkers o s =
+    sideTickMarkers o s ++ endTickMarkers o s
 
-    else
+
+tickLabels : Orientation -> Float -> List (Svg.Svg msg)
+tickLabels o s =
+    axisLabels o s ++ sideTickLabels o s ++ endTickLabels o s
+
+
+axisLabels : Orientation -> Float -> List (Svg.Svg msg)
+axisLabels o s =
+    case o of
+        Horizontal ->
+            [ Svg.text_
+                [ A.x "4"
+                , A.y (String.fromFloat (Geometry.head + Geometry.side - 8))
+                , A.fontSize "11"
+                , A.fill redColor
+                , A.fontFamily "sans-serif"
+                , A.textAnchor "start"
+                , A.dominantBaseline "middle"
+                ]
+                [ Svg.text "日差＋" ]
+            , Svg.text_
+                [ A.x "4"
+                , A.y (String.fromFloat (Geometry.head + Geometry.side + 384 * s + 16))
+                , A.fontSize "11"
+                , A.fill blueColor
+                , A.fontFamily "sans-serif"
+                , A.textAnchor "start"
+                , A.dominantBaseline "middle"
+                ]
+                [ Svg.text "日差－" ]
+            ]
+
+        Vertical ->
+            let
+                w =
+                    Geometry.graphWidth o s
+            in
+            [ Svg.text_
+                [ A.x (String.fromFloat (Geometry.side / 2))
+                , A.y "56"
+                , A.fontSize "12"
+                , A.fill redColor
+                , A.fontFamily "sans-serif"
+                , A.textAnchor "middle"
+                , A.dominantBaseline "middle"
+                ]
+                [ Svg.text "＋" ]
+            , Svg.text_
+                [ A.x (String.fromFloat (w - Geometry.side / 2))
+                , A.y "56"
+                , A.fontSize "12"
+                , A.fill blueColor
+                , A.fontFamily "sans-serif"
+                , A.textAnchor "middle"
+                , A.dominantBaseline "middle"
+                ]
+                [ Svg.text "－" ]
+            ]
+
+
+triangle : List ( Float, Float ) -> String -> Svg.Svg msg
+triangle points fill =
+    Svg.polygon
+        [ A.points
+            (points
+                |> List.map (\( x, y ) -> String.fromFloat x ++ "," ++ String.fromFloat y)
+                |> String.join " "
+            )
+        , A.fill fill
+        , A.stroke "none"
+        ]
         []
 
 
-sideTickViews : Orientation -> Float -> List (Svg.Svg msg)
-sideTickViews o s =
-    Geometry.sideTicks
-        |> List.concatMap
-            (\( value, beat ) ->
-                let
-                    label =
+sideTickMarkers : Orientation -> Float -> List (Svg.Svg msg)
+sideTickMarkers o s =
+    List.concatMap
+        (\( _, beat ) ->
+            case o of
+                Vertical ->
+                    let
+                        y =
+                            Geometry.head + beat
+
+                        xLeft =
+                            Geometry.side
+
+                        xRight =
+                            Geometry.side + 384 * s
+                    in
+                    [ triangle [ ( xLeft, y ), ( xLeft - 6, y - 4 ), ( xLeft - 6, y + 4 ) ] redColor
+                    , triangle [ ( xRight, y ), ( xRight + 6, y - 4 ), ( xRight + 6, y + 4 ) ] blueColor
+                    ]
+
+                Horizontal ->
+                    let
+                        x =
+                            56 + beat
+
+                        yTop =
+                            Geometry.head + Geometry.side
+
+                        yBottom =
+                            Geometry.head + Geometry.side + 384 * s
+                    in
+                    [ triangle [ ( x, yTop ), ( x - 4, yTop - 6 ), ( x + 4, yTop - 6 ) ] redColor
+                    , triangle [ ( x, yBottom ), ( x - 4, yBottom + 6 ), ( x + 4, yBottom + 6 ) ] blueColor
+                    ]
+        )
+        Geometry.sideTicks
+
+
+sideTickLabels : Orientation -> Float -> List (Svg.Svg msg)
+sideTickLabels o s =
+    List.concatMap
+        (\( value, beat ) ->
+            case o of
+                Vertical ->
+                    let
+                        y =
+                            Geometry.head + beat
+
+                        xLeft =
+                            Geometry.side
+
+                        xRight =
+                            Geometry.side + 384 * s
+                    in
+                    [ Svg.text_
+                        [ A.x (String.fromFloat (xLeft - 8))
+                        , A.y (String.fromFloat y)
+                        , A.fontSize "11"
+                        , A.fill redColor
+                        , A.fontFamily "sans-serif"
+                        , A.textAnchor "end"
+                        , A.dominantBaseline "middle"
+                        ]
+                        [ Svg.text ("+" ++ String.fromInt value) ]
+                    , Svg.text_
+                        [ A.x (String.fromFloat (xRight + 8))
+                        , A.y (String.fromFloat y)
+                        , A.fontSize "11"
+                        , A.fill blueColor
+                        , A.fontFamily "sans-serif"
+                        , A.textAnchor "start"
+                        , A.dominantBaseline "middle"
+                        ]
+                        [ Svg.text ("-" ++ String.fromInt value) ]
+                    ]
+
+                Horizontal ->
+                    let
+                        x =
+                            56 + beat
+
+                        yTop =
+                            Geometry.head + Geometry.side
+
+                        yBottom =
+                            Geometry.head + Geometry.side + 384 * s
+                    in
+                    [ Svg.text_
+                        [ A.x (String.fromFloat x)
+                        , A.y (String.fromFloat (yTop - 8))
+                        , A.fontSize "11"
+                        , A.fill redColor
+                        , A.fontFamily "sans-serif"
+                        , A.textAnchor "middle"
+                        , A.dominantBaseline "middle"
+                        ]
+                        [ Svg.text ("+" ++ String.fromInt value) ]
+                    , Svg.text_
+                        [ A.x (String.fromFloat x)
+                        , A.y (String.fromFloat (yBottom + 16))
+                        , A.fontSize "11"
+                        , A.fill blueColor
+                        , A.fontFamily "sans-serif"
+                        , A.textAnchor "middle"
+                        , A.dominantBaseline "middle"
+                        ]
+                        [ Svg.text ("-" ++ String.fromInt value) ]
+                    ]
+        )
+        Geometry.sideTicks
+
+
+endTickMarkers : Orientation -> Float -> List (Svg.Svg msg)
+endTickMarkers o s =
+    List.map
+        (\( value, column ) ->
+            let
+                fill =
+                    if value > 0 then
+                        redColor
+
+                    else if value < 0 then
+                        blueColor
+
+                    else
+                        blackColor
+            in
+            case o of
+                Vertical ->
+                    let
+                        x =
+                            Geometry.side + column * s
+
+                        y0 =
+                            Geometry.head + 3000
+                    in
+                    triangle [ ( x, y0 ), ( x - 4, y0 + 6 ), ( x + 4, y0 + 6 ) ] fill
+
+                Horizontal ->
+                    let
+                        x0 =
+                            56 + 3000
+
+                        y =
+                            Geometry.head + Geometry.side + column * s
+                    in
+                    triangle [ ( x0, y ), ( x0 + 6, y - 4 ), ( x0 + 6, y + 4 ) ] fill
+        )
+        Geometry.endTicks
+
+
+endTickLabels : Orientation -> Float -> List (Svg.Svg msg)
+endTickLabels o s =
+    List.map
+        (\( value, column ) ->
+            let
+                fill =
+                    if value > 0 then
+                        redColor
+
+                    else if value < 0 then
+                        blueColor
+
+                    else
+                        blackColor
+
+                label =
+                    if value > 0 then
                         "+" ++ String.fromInt value
-                in
-                case o of
-                    Vertical ->
-                        [ Svg.text_
-                            [ SAttr.x "8"
-                            , SAttr.y (String.fromFloat (Geometry.head + beat + 4))
-                            , SAttr.fontSize "11"
-                            , SAttr.fill "red"
-                            , SAttr.fontFamily "sans-serif"
-                            ]
-                            [ Svg.text label ]
-                        , Svg.text_
-                            [ SAttr.x (String.fromFloat (Geometry.graphWidth o s - 24))
-                            , SAttr.y (String.fromFloat (Geometry.head + beat + 4))
-                            , SAttr.fontSize "11"
-                            , SAttr.fill "blue"
-                            , SAttr.fontFamily "sans-serif"
-                            ]
-                            [ Svg.text ("-" ++ String.fromInt value) ]
+
+                    else
+                        String.fromInt value
+            in
+            case o of
+                Vertical ->
+                    Svg.text_
+                        [ A.x (String.fromFloat (Geometry.side + column * s))
+                        , A.y (String.fromFloat (Geometry.head + 3000 + 14))
+                        , A.fontSize "10"
+                        , A.fill fill
+                        , A.fontFamily "sans-serif"
+                        , A.textAnchor "middle"
+                        , A.dominantBaseline "middle"
                         ]
+                        [ Svg.text label ]
 
-                    Horizontal ->
-                        [ Svg.text_
-                            [ SAttr.x "8"
-                            , SAttr.y (String.fromFloat (Geometry.head + Geometry.side + 4))
-                            , SAttr.fontSize "11"
-                            , SAttr.fill "red"
-                            , SAttr.fontFamily "sans-serif"
-                            ]
-                            [ Svg.text label ]
-                        , Svg.text_
-                            [ SAttr.x "8"
-                            , SAttr.y (String.fromFloat (Geometry.head + Geometry.side + 384 * s + 16))
-                            , SAttr.fontSize "11"
-                            , SAttr.fill "blue"
-                            , SAttr.fontFamily "sans-serif"
-                            ]
-                            [ Svg.text ("-" ++ String.fromInt value) ]
+                Horizontal ->
+                    Svg.text_
+                        [ A.x (String.fromFloat (56 + 3000 + 14))
+                        , A.y (String.fromFloat (Geometry.head + Geometry.side + column * s))
+                        , A.fontSize "10"
+                        , A.fill fill
+                        , A.fontFamily "sans-serif"
+                        , A.textAnchor "middle"
+                        , A.dominantBaseline "middle"
                         ]
-            )
+                        [ Svg.text label ]
+        )
+        Geometry.endTicks
 
 
-endTickViews : Orientation -> Float -> List (Svg.Svg msg)
-endTickViews o s =
-    Geometry.endTicks
-        |> List.map
-            (\( value, column ) ->
-                let
-                    fill =
-                        if value > 0 then
-                            "red"
-
-                        else if value < 0 then
-                            "blue"
-
-                        else
-                            "black"
-
-                    label =
-                        if value > 0 then
-                            "+" ++ String.fromInt value
-
-                        else if value < 0 then
-                            String.fromInt value
-
-                        else
-                            "0"
-                in
-                case o of
-                    Vertical ->
-                        Svg.text_
-                            [ SAttr.x (String.fromFloat (Geometry.side + column * s - 4))
-                            , SAttr.y (String.fromFloat (Geometry.head + 3000 + 18))
-                            , SAttr.fontSize "11"
-                            , SAttr.fill fill
-                            , SAttr.fontFamily "sans-serif"
-                            , SAttr.textAnchor "middle"
-                            ]
-                            [ Svg.text label ]
-
-                    Horizontal ->
-                        Svg.text_
-                            [ SAttr.x (String.fromFloat (Geometry.head + Geometry.side + 3000 + 14))
-                            , SAttr.y (String.fromFloat (Geometry.head + Geometry.side + column * s + 4))
-                            , SAttr.fontSize "11"
-                            , SAttr.fill fill
-                            , SAttr.fontFamily "sans-serif"
-                            ]
-                            [ Svg.text label ]
-            )
-
-
-pointsLayer : Settings -> Measurement -> Svg.Svg msg
-pointsLayer settings m =
+pointsLayer : Orientation -> Float -> Measurement -> Svg.Svg msg
+pointsLayer o s m =
     Svg.g
-        [ SAttr.transform (pointTransform settings.orientation settings.scale)
+        [ A.transform (pointTransform o s)
+        , A.shapeRendering "crispEdges"
         ]
         [ Keyed.node "g" []
             (Array.toList m.rows
@@ -259,25 +503,35 @@ pointsLayer settings m =
 rowPathNode : Int -> String -> Svg.Svg msg
 rowPathNode _ path =
     Svg.path
-        [ SAttr.d path
-        , SAttr.fill "black"
-        , SAttr.stroke "none"
+        [ A.d path
+        , A.fill blackColor
+        , A.stroke "none"
         ]
         []
 
 
-rateLineLayer : Settings -> List RateLine -> Svg.Svg msg
-rateLineLayer settings lines =
-    if settings.showRateLines then
-        Svg.g []
-            (List.map (rateLineNode settings.orientation settings.scale) lines)
+rateLineVisual : Orientation -> Float -> RateLine -> Svg.Svg msg
+rateLineVisual o s line =
+    let
+        ( x1, y1 ) =
+            Geometry.toScreen o s line.start
 
-    else
-        Svg.g [] []
+        ( x2, y2 ) =
+            Geometry.toScreen o s line.end
+    in
+    Svg.line
+        [ A.x1 (String.fromFloat x1)
+        , A.y1 (String.fromFloat y1)
+        , A.x2 (String.fromFloat x2)
+        , A.y2 (String.fromFloat y2)
+        , A.stroke lineRed
+        , A.strokeWidth "2"
+        ]
+        []
 
 
-rateLineNode : Orientation -> Float -> RateLine -> Svg.Svg msg
-rateLineNode o s line =
+rateLineLabel : Orientation -> Float -> RateLine -> Svg.Svg msg
+rateLineLabel o s line =
     let
         ( x1, y1 ) =
             Geometry.toScreen o s line.start
@@ -286,53 +540,121 @@ rateLineNode o s line =
             Geometry.toScreen o s line.end
 
         label =
-            Geometry.formatRate line.start line.end
+            RateLine.label line
 
-        ( lx, ly ) =
-            ( (x1 + x2) / 2 + 6, (y1 + y2) / 2 - 6 )
+        textWidth =
+            labelWidth label
+
+        boxX =
+            (x1 + x2) / 2 + 6
+
+        boxY =
+            (y1 + y2) / 2 - 16
     in
     Svg.g []
-        [ Svg.line
-            [ SAttr.x1 (String.fromFloat x1)
-            , SAttr.y1 (String.fromFloat y1)
-            , SAttr.x2 (String.fromFloat x2)
-            , SAttr.y2 (String.fromFloat y2)
-            , SAttr.stroke "red"
-            , SAttr.strokeWidth "2"
+        [ Svg.rect
+            [ A.x (String.fromFloat boxX)
+            , A.y (String.fromFloat boxY)
+            , A.width (String.fromFloat (textWidth + 6))
+            , A.height "17"
+            , A.fill "#ffffff"
+            , A.stroke lineRed
+            , A.strokeWidth "0.5"
             ]
             []
-        , handle x1 y1
-        , handle x2 y2
-        , Svg.g []
-            [ Svg.rect
-                [ SAttr.x (String.fromFloat (lx - 4))
-                , SAttr.y (String.fromFloat (ly - 14))
-                , SAttr.width "90"
-                , SAttr.height "16"
-                , SAttr.fill "white"
-                , SAttr.stroke "red"
-                ]
-                []
-            , Svg.text_
-                [ SAttr.x (String.fromFloat lx)
-                , SAttr.y (String.fromFloat ly)
-                , SAttr.fontSize "12"
-                , SAttr.fill "black"
-                , SAttr.fontFamily "sans-serif"
-                ]
-                [ Svg.text label ]
+        , Svg.text_
+            [ A.x (String.fromFloat (boxX + 3))
+            , A.y (String.fromFloat (boxY + 12))
+            , A.fontSize "12"
+            , A.fill blackColor
+            , A.fontFamily "sans-serif"
             ]
+            [ Svg.text label ]
         ]
 
 
-handle : Float -> Float -> Svg.Svg msg
-handle x y =
+labelWidth : String -> Float
+labelWidth label =
+    label
+        |> String.toList
+        |> List.map
+            (\c ->
+                if Char.toCode c > 255 then
+                    12
+
+                else
+                    7
+            )
+        |> List.sum
+        |> toFloat
+
+
+rateLineExport : Orientation -> Float -> RateLine -> Svg.Svg msg
+rateLineExport o s line =
+    let
+        ( x1, y1 ) =
+            Geometry.toScreen o s line.start
+
+        ( x2, y2 ) =
+            Geometry.toScreen o s line.end
+    in
+    Svg.g []
+        [ rateLineVisual o s line
+        , handlePlain x1 y1
+        , handlePlain x2 y2
+        , rateLineLabel o s line
+        ]
+
+
+handlePlain : Float -> Float -> Svg.Svg msg
+handlePlain x y =
     Svg.circle
-        [ SAttr.cx (String.fromFloat x)
-        , SAttr.cy (String.fromFloat y)
-        , SAttr.r "5"
-        , SAttr.fill "red"
-        , SAttr.stroke "white"
-        , SAttr.strokeWidth "1.5"
+        [ A.cx (String.fromFloat x)
+        , A.cy (String.fromFloat y)
+        , A.r "5"
+        , A.fill lineRed
+        , A.stroke "#ffffff"
+        , A.strokeWidth "1.5"
         ]
         []
+
+
+rateLineInteractive : Orientation -> Float -> RateLine -> Svg.Svg Msg
+rateLineInteractive o s line =
+    let
+        ( x1, y1 ) =
+            Geometry.toScreen o s line.start
+
+        ( x2, y2 ) =
+            Geometry.toScreen o s line.end
+
+        handle isStart x y label =
+            Svg.circle
+                [ A.cx (String.fromFloat x)
+                , A.cy (String.fromFloat y)
+                , A.r "5"
+                , A.fill lineRed
+                , A.stroke "#ffffff"
+                , A.strokeWidth "1.5"
+                , HAttr.attribute "tabindex" "0"
+                , HAttr.attribute "data-rate-handle" "true"
+                , HAttr.attribute "role" "slider"
+                , HAttr.attribute "aria-label" label
+                , Svg.Events.on "keydown" (keyDecoder line.id isStart)
+                ]
+                []
+    in
+    Svg.g []
+        [ rateLineVisual o s line
+        , handle True x1 y1 "測定線の始点"
+        , handle False x2 y2 "測定線の終点"
+        , rateLineLabel o s line
+        ]
+
+
+keyDecoder : Int -> Bool -> Json.Decode.Decoder Msg
+keyDecoder id isStart =
+    Json.Decode.map2
+        (\key shift -> RateLineKey id isStart key shift)
+        (Json.Decode.field "key" Json.Decode.string)
+        (Json.Decode.field "shiftKey" Json.Decode.bool)

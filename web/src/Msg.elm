@@ -1,18 +1,19 @@
-module Msg exposing (Msg(..), DragState(..), SaveDialog, PlaybackState)
+module Msg exposing (Msg(..), DragState(..), SaveDialog)
 
 import Array exposing (Array)
 import Bytes
 import File exposing (File)
 import Ports exposing (FromJs)
 import Time
-import Types exposing (Orientation, PrintPosition, RateLine)
+import Types exposing (Orientation, Point, PrintPosition)
 
 
 type Msg
     = NoOp
-    | FromJs Ports.FromJs
+    | FromJs FromJs
     | ConnectPressed
     | DisconnectPressed
+    | WaitPressed
     | ResetPressed
     | TitleChanged String
     | SetOrientation Orientation
@@ -24,6 +25,7 @@ type Msg
     | ToggleAutoConnect
     | SetPrintPosition PrintPosition
     | SavePressed
+    | OpenSaveDialog Time.Zone Time.Posix
     | SaveFilenameChanged String
     | SaveDialogCancelled
     | SaveDialogConfirmed
@@ -32,33 +34,26 @@ type Msg
     | SaveCapturePressed
     | ClearCapturePressed
     | CaptureFileSelected (Array File)
-    | PlaybackTick Time.Posix
+    | FileLoaded Bytes.Bytes
+    | PlaybackTick
     | Tick Time.Posix
+    | BeatTime Time.Posix
     | DeleteRateLine Int
     | DeleteAllRateLines
     | PointerDown Float Float
     | PointerMove Float Float
     | PointerUp
-    | RateLineKey Int Int String
+    | RateLineKey Int Bool String Bool
     | DismissNotice
-    | ShowSaveDialog
-    | FileLoaded Bytes.Bytes
-    | BeatTime Time.Posix
 
 
 type DragState
     = NotDragging
-    | Creating { start : Types.Point }
+    | Creating { start : Point, current : Point }
     | MovingHandle { id : Int, isStart : Bool, offsetBeat : Float, offsetColumn : Float }
 
 
 type alias SaveDialog =
     { filename : String
     , initial : String
-    }
-
-
-type alias PlaybackState =
-    { queue : List (List Int)
-    , playing : Bool
     }

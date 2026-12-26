@@ -1,23 +1,33 @@
-module Main exposing (main)
+module Main exposing
+    ( main
+    , Model
+    , initModel
+    , update
+    , formatTimestamp
+    , sanitizeFilename
+    , finalFilename
+    , normalizeCondition
+    , showNoBeats
+    , tabTitle
+    )
 
 import Array
+import Browser
+import Browser.Dom as Dom
 import Bytes
 import Bytes.Decode as BytesDecode
-import Json.Decode
-import Browser
-import Browser.Navigation as Nav
-import Url
 import File
 import Geometry
-import Html
+import Json.Decode
 import Measurement
 import Msg exposing (DragState(..), Msg(..), SaveDialog)
-import Ports exposing (FromJs(..), Flags)
+import Ports exposing (FromJs(..))
 import Protocol
+import RateLine
 import Settings
 import Task
 import Time
-import Types exposing (Connection(..), Event(..), Measurement, Orientation(..), Phase(..), Point, PrintPosition(..), RateLine, Settings)
+import Types exposing (Connection(..), EndReason(..), Event(..), Measurement, Orientation(..), Phase(..), Point, PrintPosition, RateLine, Settings, Warning)
 import View
 
 
@@ -31,17 +41,22 @@ type alias Model =
     , nextRateLineId : Int
     , nextMeasurementId : Int
     , currentMeasurementId : Int
-    , lastBeatTime : Maybe Time.Posix
+    , startTime : Maybe Time.Posix
+    , lastDataTime : Maybe Time.Posix
+    , now : Time.Posix
     , stale : Bool
     , dragState : DragState
     , saveDialog : Maybe SaveDialog
     , captureBytes : Int
     , captureFull : Bool
     , notice : Maybe String
+    , finishNotice : Maybe String
     , playing : Bool
     , playbackQueue : List (List Int)
     , serialSupported : Bool
     , errors : List String
+    , anyBeats : Bool
+    , pendingArm : Bool
     }
 
 
@@ -53,26 +68,8 @@ main =
         , subscriptions = subscriptions
         , onUrlChange = \_ -> NoOp
         , onUrlRequest = \_ -> NoOp
-        , view = \m -> { title = "Time Grapher", body = [ View.view (viewModel m) ] }
+        , view = \m -> { title = currentTabTitle m, body = [ View.view (viewModel m) ] }
         }
-
-
-viewModel : Model -> View.ViewModel
-viewModel m =
-    { title = m.title
-    , connection = m.connection
-    , measurement = m.measurement
-    , settings = m.settings
-    , rateLines = m.rateLines
-    , saveDialog = m.saveDialog
-    , captureBytes = m.captureBytes
-    , captureFull = m.captureFull
-    , notice = m.notice
-    , stale = m.stale
-    , playing = m.playing
-    , serialSupported = m.serialSupported
-    , errors = m.errors
-    }
 
 
 init : Json.Decode.Value -> ( Model, Cmd Msg )
@@ -85,7 +82,13 @@ init flagsValue =
                     , grantedPortCount = 0
                     , settings = Nothing
                     }
+    in
+    initModel flags
 
+
+initModel : Ports.Flags -> ( Model, Cmd Msg )
+initModel flags =
+    let
         settings =
             Maybe.withDefault Settings.default flags.settings
 
@@ -104,17 +107,22 @@ init flagsValue =
             , nextRateLineId = 1
             , nextMeasurementId = 1
             , currentMeasurementId = 0
-            , lastBeatTime = Nothing
+            , startTime = Nothing
+            , lastDataTime = Nothing
+            , now = Time.millisToPosix 0
             , stale = False
             , dragState = NotDragging
             , saveDialog = Nothing
             , captureBytes = 0
             , captureFull = False
             , notice = Nothing
+            , finishNotice = Nothing
             , playing = False
             , playbackQueue = []
             , serialSupported = flags.serialSupported
             , errors = []
+            , anyBeats = False
+            , pendingArm = False
             }
     in
     if flags.serialSupported && flags.grantedPortCount == 1 && settings.autoConnect then
@@ -124,13 +132,60 @@ init flagsValue =
         ( model, Cmd.none )
 
 
+viewModel : Model -> View.ViewModel
+viewModel m =
+    let
+        elapsedSeconds =
+            case ( m.measurement.phase, m.startTime ) of
+                ( Measuring, Just start ) ->
+                    Just (max 0 ((Time.posixToMillis m.now - Time.posixToMillis start) // 1000))
+
+                _ ->
+                    Nothing
+
+        previewLine =
+            case m.dragState of
+                Creating { start, current } ->
+                    RateLine.create 0 m.settings.orientation m.settings.scale start current
+
+                _ ->
+                    Nothing
+    in
+    { title = m.title
+    , connection = m.connection
+    , measurement = m.measurement
+    , settings = m.settings
+    , rateLines = m.rateLines
+    , saveDialog = m.saveDialog
+    , captureBytes = m.captureBytes
+    , captureFull = m.captureFull
+    , notice = m.notice
+    , finishNotice = m.finishNotice
+    , stale = m.stale
+    , playing = m.playing
+    , serialSupported = m.serialSupported
+    , errors = m.errors
+    , noBeats = showNoBeats m.measurement m.anyBeats
+    , elapsedSeconds = elapsedSeconds
+    , previewLine = previewLine
+    }
+
+
 subscriptions : Model -> Sub Msg
 subscriptions model =
     Sub.batch
-        [ Ports.fromJs ((Json.Decode.decodeValue Ports.decodeFromJs >> Result.withDefault (Ports.ConnectionState "disconnected" Nothing) >> FromJs))
+        [ Ports.fromJs
+            (\value ->
+                case Json.Decode.decodeValue Ports.decodeFromJs value of
+                    Ok fromJs ->
+                        FromJs fromJs
+
+                    Err _ ->
+                        NoOp
+            )
         , Time.every 1000 Tick
         , if model.playing then
-            Time.every 50 PlaybackTick
+            Time.every 50 (\_ -> PlaybackTick)
 
           else
             Sub.none
@@ -147,45 +202,46 @@ update msg model =
             handleFromJs fromJs model
 
         ConnectPressed ->
-            ( { model | connection = Connecting }, Ports.toJs (Ports.encodeConnect "request") )
+            if model.playing || model.connection /= Disconnected then
+                ( model, Cmd.none )
+
+            else
+                ( { model
+                    | connection = Connecting
+                    , pendingArm = False
+                    , parser = Protocol.reset model.parser
+                    , errors = removeError "port-open-failed" model.errors
+                  }
+                , Ports.toJs (Ports.encodeConnect "request")
+                )
 
         DisconnectPressed ->
-            ( { model | connection = Disconnecting }, Ports.toJs Ports.encodeDisconnect )
+            if model.playing || (model.connection /= Connected && model.connection /= Connecting) then
+                ( model, Cmd.none )
+
+            else
+                ( { model | connection = Disconnecting, pendingArm = False }
+                , Ports.toJs Ports.encodeDisconnect
+                )
+
+        WaitPressed ->
+            waitPressed model
 
         ResetPressed ->
-            ( { model
-                | measurement = Measurement.initial
-                , parser = Protocol.reset model.parser
-                , rateLines = []
-                , dragState = NotDragging
-                , lastBeatTime = Nothing
-                , stale = False
-              }
-            , Cmd.none
-            )
+            resetModel model
 
         TitleChanged t ->
-            ( { model | title = t }, Ports.toJs (Ports.encodeSetDocumentTitle t) )
+            let
+                updated =
+                    { model | title = t }
+            in
+            ( updated, Ports.toJs (Ports.encodeSetDocumentTitle (currentTabTitle updated)) )
 
         SetOrientation o ->
-            let
-                s =
-                    model.settings
+            saveSetting model (\s -> { s | orientation = o })
 
-                settings =
-                    { s | orientation = o }
-            in
-            ( { model | settings = settings }, Ports.toJs (Ports.encodeSaveSettings settings) )
-
-        SetScale s ->
-            let
-                s2 =
-                    model.settings
-
-                settings =
-                    { s2 | scale = s }
-            in
-            ( { model | settings = settings }, Ports.toJs (Ports.encodeSaveSettings settings) )
+        SetScale scale ->
+            saveSetting model (\s -> { s | scale = scale })
 
         ToggleAutoScroll ->
             saveSetting model (\s -> { s | autoScroll = not s.autoScroll })
@@ -206,9 +262,20 @@ update msg model =
             saveSetting model (\s -> { s | printPosition = p })
 
         SavePressed ->
-            ( { model | saveDialog = Just (SaveDialog (initialFilename model) "") }
-            , Cmd.none
-            )
+            openSaveDialog model
+
+        OpenSaveDialog zone posix ->
+            if Array.isEmpty model.measurement.rows then
+                ( model, Cmd.none )
+
+            else
+                let
+                    initial =
+                        formatTimestamp zone posix
+                in
+                ( { model | saveDialog = Just { filename = initial, initial = initial } }
+                , Task.attempt (\_ -> NoOp) (Dom.focus "save-filename")
+                )
 
         SaveFilenameChanged f ->
             ( { model | saveDialog = Maybe.map (\d -> { d | filename = f }) model.saveDialog }
@@ -221,76 +288,97 @@ update msg model =
         SaveDialogConfirmed ->
             case model.saveDialog of
                 Just d ->
-                    ( { model | saveDialog = Nothing }
-                    , Ports.toJs (Ports.encodeExportPng "download" (Just d.filename))
-                    )
+                    if Array.isEmpty model.measurement.rows then
+                        ( { model | saveDialog = Nothing }, Cmd.none )
+
+                    else
+                        ( { model | saveDialog = Nothing }
+                        , Ports.toJs (Ports.encodeExportPng "save" (Just (finalFilename d.initial d.filename)))
+                        )
 
                 Nothing ->
                     ( model, Cmd.none )
 
         CopyPressed ->
-            ( model, Ports.toJs (Ports.encodeExportPng "copy" Nothing) )
+            if Array.isEmpty model.measurement.rows then
+                ( model, Cmd.none )
+
+            else
+                ( model, Ports.toJs (Ports.encodeExportPng "copy" Nothing) )
 
         PrintPressed ->
-            ( model, Ports.toJs Ports.encodePrint )
+            if Array.isEmpty model.measurement.rows then
+                ( model, Cmd.none )
+
+            else
+                ( model, Ports.toJs Ports.encodePrint )
 
         SaveCapturePressed ->
             ( model, Ports.toJs Ports.encodeSaveCapture )
 
         ClearCapturePressed ->
-            ( model, Ports.toJs Ports.encodeClearCapture )
+            ( { model
+                | captureBytes = 0
+                , captureFull = False
+                , errors = removeError "capture-full" model.errors
+              }
+            , Ports.toJs Ports.encodeClearCapture
+            )
 
         CaptureFileSelected files ->
-            case Array.toList files of
-                file :: _ ->
-                    if File.size file > 4194304 then
-                        ( { model | errors = "file-invalid" :: List.filter ((/=) "file-invalid") model.errors }, Cmd.none )
+            if model.playing || (model.connection /= Disconnected && model.connection /= Unsupported) then
+                ( model, Cmd.none )
 
-                    else
-                        ( model, Task.perform FileLoaded (File.toBytes file) )
+            else
+                case Array.toList files of
+                    file :: _ ->
+                        let
+                            lowerName =
+                                String.toLower (File.name file)
+                        in
+                        if File.size file > 4194304 || not (String.endsWith ".bin" lowerName) then
+                            ( addError "file-invalid" model, Cmd.none )
 
-                [] ->
-                    ( model, Cmd.none )
+                        else
+                            ( { model | errors = removeError "file-invalid" model.errors }
+                            , Task.perform FileLoaded (File.toBytes file)
+                            )
+
+                    [] ->
+                        ( model, Cmd.none )
 
         FileLoaded bytes ->
-            let
-                chunks =
-                    bytesToList bytes |> chunksOf 3900
-            in
+            startReplay bytes model
+
+        PlaybackTick ->
+            playbackTick model
+
+        Tick posix ->
+            tickUpdate posix model
+
+        BeatTime posix ->
+            ( beatTimeUpdate posix model, Cmd.none )
+
+        DeleteRateLine id ->
             ( { model
-                | measurement = Measurement.initial
-                , parser = Protocol.reset model.parser
-                , playbackQueue = chunks
-                , playing = True
+                | rateLines = List.filter (\l -> l.id /= id) model.rateLines
+                , dragState =
+                    case model.dragState of
+                        MovingHandle st ->
+                            if st.id == id then
+                                NotDragging
+
+                            else
+                                model.dragState
+
+                        _ ->
+                            model.dragState
               }
             , Cmd.none
             )
 
-        BeatTime now ->
-            ( { model | lastBeatTime = Just now }, Cmd.none )
-
-        PlaybackTick _ ->
-            playbackTick model
-
-        Tick now ->
-            let
-                stale =
-                    case model.lastBeatTime of
-                        Just last ->
-                            model.connection == Connected
-                                && model.measurement.phase == Measuring
-                                && Time.posixToMillis now - Time.posixToMillis last > 30000
-
-                        Nothing ->
-                            False
-            in
-            ( { model | stale = stale }, Cmd.none )
-
-        DeleteRateLine id ->
-            ( { model | rateLines = List.filter (\l -> l.id /= id) model.rateLines }, Cmd.none )
-
         DeleteAllRateLines ->
-            ( { model | rateLines = [] }, Cmd.none )
+            ( { model | rateLines = [], dragState = NotDragging }, Cmd.none )
 
         PointerDown x y ->
             pointerDown x y model
@@ -299,16 +387,36 @@ update msg model =
             pointerMove x y model
 
         PointerUp ->
-            ( { model | dragState = NotDragging }, Cmd.none )
+            pointerUp model
 
-        RateLineKey _ _ _ ->
-            ( model, Cmd.none )
+        RateLineKey id isStart key shift ->
+            let
+                move line =
+                    if line.id == id then
+                        let
+                            endpoint =
+                                if isStart then
+                                    line.start
+
+                                else
+                                    line.end
+
+                            moved =
+                                RateLine.moveByKey model.settings.orientation key shift endpoint
+                        in
+                        if isStart then
+                            { line | start = moved }
+
+                        else
+                            { line | end = moved }
+
+                    else
+                        line
+            in
+            ( { model | rateLines = List.map move model.rateLines }, Cmd.none )
 
         DismissNotice ->
             ( { model | notice = Nothing }, Cmd.none )
-
-        ShowSaveDialog ->
-            ( { model | saveDialog = Just (SaveDialog (initialFilename model) "") }, Cmd.none )
 
 
 saveSetting : Model -> (Settings -> Settings) -> ( Model, Cmd Msg )
@@ -320,29 +428,143 @@ saveSetting model f =
     ( { model | settings = settings }, Ports.toJs (Ports.encodeSaveSettings settings) )
 
 
-initialFilename : Model -> String
-initialFilename model =
-    if String.isEmpty model.title then
-        "time-grapher"
+waitPressed : Model -> ( Model, Cmd Msg )
+waitPressed model =
+    if model.playing || model.connection == Unsupported || model.connection == Connecting || model.connection == Disconnecting then
+        ( model, Cmd.none )
 
     else
-        String.replace "/" "-" model.title
+        case model.measurement.phase of
+            Armed ->
+                ( { model | measurement = Measurement.disarm model.measurement, stale = False, dragState = NotDragging }
+                , Cmd.none
+                )
+
+            Measuring ->
+                let
+                    ( m2, cmds ) =
+                        finishMeasurement StoppedInApp model
+                in
+                ( m2, Cmd.batch cmds )
+
+            Idle ->
+                armOrConnect model
+
+            Ended _ ->
+                armOrConnect model
+
+
+armOrConnect : Model -> ( Model, Cmd Msg )
+armOrConnect model =
+    case model.connection of
+        Connected ->
+            armModel model
+
+        Disconnected ->
+            ( { model | connection = Connecting, pendingArm = True } 
+            , Ports.toJs (Ports.encodeConnect "request")
+            )
+
+        _ ->
+            ( model, Cmd.none )
+
+
+armModel : Model -> ( Model, Cmd Msg )
+armModel model =
+    let
+        updated =
+            { model
+                | measurement = Measurement.arm model.measurement
+                , parser = Protocol.reset model.parser
+                , finishNotice = Nothing
+                , notice = Nothing
+                , stale = False
+                , startTime = Nothing
+                , lastDataTime = Nothing
+                , pendingArm = False
+                , dragState = NotDragging
+            }
+    in
+    ( updated, Ports.toJs (Ports.encodeSetDocumentTitle (tabTitle updated.title)) )
+
+
+resetModel : Model -> ( Model, Cmd Msg )
+resetModel model =
+    ( { model
+        | measurement = Measurement.initial
+        , parser = Protocol.reset model.parser
+        , rateLines = []
+        , dragState = NotDragging
+        , startTime = Nothing
+        , lastDataTime = Nothing
+        , stale = False
+        , saveDialog = Nothing
+        , notice = Nothing
+        , finishNotice = Nothing
+        , playing = False
+        , playbackQueue = []
+        , currentMeasurementId = 0
+        , anyBeats = False
+        , pendingArm = False
+      }
+    , Ports.toJs (Ports.encodeSetDocumentTitle (tabTitle model.title))
+    )
+
+
+openSaveDialog : Model -> ( Model, Cmd Msg )
+openSaveDialog model =
+    if Array.isEmpty model.measurement.rows then
+        ( model, Cmd.none )
+
+    else
+        ( model
+        , Task.perform
+            (\( zone, posix ) -> OpenSaveDialog zone posix)
+            (Task.map2 Tuple.pair Time.here Time.now)
+        )
 
 
 handleFromJs : FromJs -> Model -> ( Model, Cmd Msg )
 handleFromJs fromJs model =
     case fromJs of
-        ConnectionState state reason ->
+        ConnectionState state _ ->
             case state of
                 "connected" ->
-                    ( { model | connection = Connected, errors = removeError "port-open-failed" model.errors }, Cmd.none )
+                    let
+                        base =
+                            { model
+                                | connection = Connected
+                                , errors = removeErrors [ "port-open-failed", "port-lost" ] model.errors
+                            }
+                    in
+                    if model.pendingArm && not model.playing then
+                        armModel base
+
+                    else
+                        ( { base | pendingArm = False }, Cmd.none )
 
                 "disconnected" ->
                     let
-                        m =
-                            { model | connection = Disconnected, playing = False }
+                        base =
+                            { model
+                                | connection = Disconnected
+                                , pendingArm = False
+                                , stale = False
+                            }
                     in
-                    ( { m | measurement = Measurement.interrupt m.measurement }, Cmd.none )
+                    case base.measurement.phase of
+                        Measuring ->
+                            let
+                                ( m2, cmds ) =
+                                    finishMeasurement ConnectionLost base
+                            in
+                            ( m2, Cmd.batch cmds )
+
+                        Armed ->
+                            ( { base | measurement = Measurement.disarm base.measurement }, Cmd.none )
+
+                        _ ->
+                            ( base, Cmd.none )
 
                 "connecting" ->
                     ( { model | connection = Connecting }, Cmd.none )
@@ -355,35 +577,67 @@ handleFromJs fromJs model =
 
         Bytes bytes ->
             let
-                ( m2, c2 ) = feedBytes model bytes
+                ( m2, cmds ) =
+                    feedBytes model bytes
             in
-            ( m2, Cmd.batch [ c2, Task.perform BeatTime Time.now ] )
+            ( { m2 | stale = False }
+            , Cmd.batch (cmds ++ [ Task.perform BeatTime Time.now ])
+            )
 
         SerialWarning code ->
-            ( { model | measurement = Measurement.addWarning { code = code, count = 1 } model.measurement }, Cmd.none )
+            ( { model | measurement = Measurement.addWarning { code = code, count = 1 } model.measurement }
+            , Cmd.none
+            )
 
         TextDecoded id text ->
             if id == model.currentMeasurementId then
-                let
-                    m2 =
-                        model.measurement
+                case model.measurement.phase of
+                    Ended _ ->
+                        let
+                            m2 =
+                                model.measurement
+                        in
+                        ( { model | measurement = { m2 | condition = normalizeCondition text } }
+                        , Cmd.none
+                        )
 
-                    m3 =
-                        { m2 | condition = text }
-                in
-                ( { model | measurement = m3 }, Cmd.none )
+                    _ ->
+                        ( model, Cmd.none )
 
             else
                 ( model, Cmd.none )
 
         CaptureSize bytes full ->
-            ( { model | captureBytes = bytes, captureFull = full }, Cmd.none )
+            let
+                modelWithError =
+                    if full then
+                        addError "capture-full" model
+
+                    else
+                        { model | errors = removeError "capture-full" model.errors }
+            in
+            ( { modelWithError | captureBytes = bytes, captureFull = full }, Cmd.none )
 
         ExportDone action ->
-            ( { model | notice = Just (if action == "copy" then "コピーしました" else "ダウンロードしました") }, Cmd.none )
+            let
+                message =
+                    if action == "copy" then
+                        "コピーしました"
+
+                    else
+                        "ダウンロードしました"
+
+                errors =
+                    if action == "copy" then
+                        removeError "copy-failed" model.errors
+
+                    else
+                        removeError "export-failed" model.errors
+            in
+            ( { model | notice = Just message, errors = errors }, Cmd.none )
 
         ErrorCode code ->
-            ( { model | errors = code :: List.filter ((/=) code) model.errors }, Cmd.none )
+            ( addError code model, Cmd.none )
 
         Shortcut action ->
             handleShortcut action model
@@ -394,226 +648,610 @@ removeError code errors =
     List.filter ((/=) code) errors
 
 
-feedBytes : Model -> List Int -> ( Model, Cmd Msg )
-feedBytes model bytes =
-    let
-        initial =
-            { parser = model.parser
-            , events = []
-            , measurement = model.measurement
-            , nextId = model.nextMeasurementId
-            , currentId = model.currentMeasurementId
-            , cmds = []
-            }
+removeErrors : List String -> List String -> List String
+removeErrors codes errors =
+    List.filter (\e -> not (List.member e codes)) errors
 
-        step byte acc =
-            let
-                ( p2, evts ) =
-                    Protocol.feed acc.parser byte
 
-                acc2 =
-                    { acc | parser = p2 }
-            in
-            List.foldl
-                (\ev a ->
-                    case ev of
-                        RowReceived _ ->
-                            let
-                                m2 =
-                                    Measurement.applyEvent ev a.measurement
-                            in
-                            if a.measurement.phase == Waiting && m2.phase == Measuring then
-                                { a
-                                | events = ev :: a.events
-                                , measurement = m2
-                                , nextId = a.nextId + 1
-                                , currentId = a.nextId
-                                , cmds = Ports.encodeDecodeText a.nextId [] :: a.cmds
-                                }
+addError : String -> Model -> Model
+addError code model =
+    if List.member code model.errors then
+        model
 
-                            else
-                                { a | events = ev :: a.events, measurement = m2 }
-
-                        TextLine textBytes ->
-                            let
-                                m2 =
-                                    Measurement.applyEvent ev a.measurement
-                            in
-                            if a.measurement.phase == Measuring && m2.phase == Finished then
-                                { a
-                                | events = ev :: a.events
-                                , measurement = m2
-                                , cmds = Ports.encodeDecodeText a.currentId textBytes :: a.cmds
-                                }
-
-                            else
-                                { a | events = ev :: a.events, measurement = m2 }
-
-                        ProtocolWarning _ ->
-                            { a | events = ev :: a.events, measurement = Measurement.applyEvent ev a.measurement }
-                )
-                acc2
-                evts
-
-        result =
-            List.foldl step initial bytes
-    in
-    ( { model
-        | parser = result.parser
-        , measurement = result.measurement
-        , nextMeasurementId = result.nextId
-        , currentMeasurementId = result.currentId
-      }
-    , Cmd.batch (List.map Ports.toJs (List.reverse result.cmds))
-    )
+    else
+        { model | errors = code :: model.errors }
 
 
 handleShortcut : String -> Model -> ( Model, Cmd Msg )
 handleShortcut action model =
     case action of
-        "connect" ->
-            ( { model | connection = Connecting }, Ports.toJs (Ports.encodeConnect "request") )
-
-        "disconnect" ->
-            ( { model | connection = Disconnecting }, Ports.toJs Ports.encodeDisconnect )
-
-        "reset" ->
-            ( { model
-                | measurement = Measurement.initial
-                , parser = Protocol.reset model.parser
-                , rateLines = []
-                , dragState = NotDragging
-                , lastBeatTime = Nothing
-                , stale = False
-              }
-            , Cmd.none
-            )
-
         "save" ->
-            ( { model | saveDialog = Just (SaveDialog (initialFilename model) "") }, Cmd.none )
+            if Array.isEmpty model.measurement.rows then
+                ( model, Cmd.none )
+
+            else
+                openSaveDialog model
 
         "copy" ->
-            ( model, Ports.toJs (Ports.encodeExportPng "copy" Nothing) )
+            if Array.isEmpty model.measurement.rows then
+                ( model, Cmd.none )
+
+            else
+                ( model, Ports.toJs (Ports.encodeExportPng "copy" Nothing) )
 
         "print" ->
-            ( model, Ports.toJs Ports.encodePrint )
+            if Array.isEmpty model.measurement.rows then
+                ( model, Cmd.none )
 
-        "delete-last" ->
-            case model.rateLines of
-                _ :: rest ->
-                    ( { model | rateLines = List.reverse rest }, Cmd.none )
-
-                [] ->
-                    ( model, Cmd.none )
+            else
+                ( model, Ports.toJs Ports.encodePrint )
 
         _ ->
             ( model, Cmd.none )
 
 
+feedBytes : Model -> List Int -> ( Model, List (Cmd Msg) )
+feedBytes model bytes =
+    List.foldl
+        (\byte ( m, cmds ) ->
+            let
+                ( parser2, events ) =
+                    Protocol.feed m.parser byte
+
+                withParser =
+                    { m | parser = parser2 }
+            in
+            List.foldl
+                (\event ( mm, cs ) ->
+                    applyEventToModel event mm cs
+                )
+                ( withParser, cmds )
+                events
+        )
+        ( model, [] )
+        bytes
+
+
+applyEventToModel : Event -> Model -> List (Cmd Msg) -> ( Model, List (Cmd Msg) )
+applyEventToModel event model cmds =
+    case event of
+        RowReceived bytes ->
+            case model.measurement.phase of
+                Armed ->
+                    let
+                        id =
+                            model.nextMeasurementId
+
+                        measurement =
+                            Measurement.applyEvent (RowReceived bytes) model.measurement
+
+                        cancelSave =
+                            model.saveDialog /= Nothing
+
+                        m2 =
+                            { model
+                                | measurement = measurement
+                                , nextMeasurementId = id + 1
+                                , currentMeasurementId = id
+                                , rateLines = []
+                                , startTime = Nothing
+                                , lastDataTime = Nothing
+                                , stale = False
+                                , anyBeats = Measurement.rowHasBeats bytes
+                                , saveDialog = Nothing
+                                , dragState = NotDragging
+                                , notice =
+                                    if cancelSave then
+                                        Just "新しい測定が始まったため、保存を中止しました"
+
+                                    else
+                                        model.notice
+                            }
+
+                        scrollCmd =
+                            if model.settings.autoScroll then
+                                [ autoScrollCmd model.settings measurement ]
+
+                            else
+                                []
+                    in
+                    ( m2, cmds ++ scrollCmd )
+
+                Measuring ->
+                    let
+                        before =
+                            Array.length model.measurement.rows
+
+                        measurement =
+                            Measurement.applyEvent (RowReceived bytes) model.measurement
+
+                        gained =
+                            Array.length measurement.rows > before
+
+                        m2 =
+                            { model
+                                | measurement = measurement
+                                , anyBeats = model.anyBeats || (gained && Measurement.rowHasBeats bytes)
+                            }
+
+                        scrollCmd =
+                            if gained && model.settings.autoScroll then
+                                [ autoScrollCmd model.settings measurement ]
+
+                            else
+                                []
+                    in
+                    ( m2, cmds ++ scrollCmd )
+
+                _ ->
+                    ( { model | notice = Just "データを受信しましたが、測定待機中ではありません" }, cmds )
+
+        TextLine textBytes ->
+            case model.measurement.phase of
+                Measuring ->
+                    let
+                        measurement =
+                            Measurement.applyEvent (TextLine textBytes) model.measurement
+                    in
+                    case measurement.phase of
+                        Ended _ ->
+                            let
+                                m2 =
+                                    { model | measurement = measurement, stale = False }
+
+                                ( m3, noticeCmds ) =
+                                    applyEndedNotice m2
+
+                                decodeCmd =
+                                    Ports.toJs (Ports.encodeDecodeText model.currentMeasurementId textBytes)
+                            in
+                            ( m3, cmds ++ [ decodeCmd ] ++ noticeCmds )
+
+                        _ ->
+                            ( { model | measurement = measurement }, cmds )
+
+                _ ->
+                    ( model, cmds )
+
+        ProtocolWarning warning ->
+            ( { model | measurement = Measurement.applyEvent (ProtocolWarning warning) model.measurement }
+            , cmds
+            )
+
+
+applyEndedNotice : Model -> ( Model, List (Cmd Msg) )
+applyEndedNotice model =
+    if model.settings.notifyFinish then
+        ( { model | finishNotice = Just "✓ 測定終了" }
+        , [ Ports.toJs (Ports.encodeSetDocumentTitle "✓ 測定終了 – Time Grapher") ]
+        )
+
+    else
+        ( { model | finishNotice = Nothing }, [] )
+
+
+finishMeasurement : EndReason -> Model -> ( Model, List (Cmd Msg) )
+finishMeasurement reason model =
+    let
+        measurement =
+            Measurement.finish reason model.measurement
+    in
+    if model.measurement.phase == Measuring && measurement.phase /= model.measurement.phase then
+        applyEndedNotice { model | measurement = measurement, stale = False }
+
+    else
+        ( { model | measurement = measurement, stale = False }, [] )
+
+
+tickUpdate : Time.Posix -> Model -> ( Model, Cmd Msg )
+tickUpdate posix model =
+    let
+        withNow =
+            { model | now = posix }
+
+        withStale =
+            if model.playing then
+                { withNow | stale = False }
+
+            else if model.measurement.phase == Measuring then
+                { withNow | stale = Measurement.isStale posix model.lastDataTime }
+
+            else
+                { withNow | stale = False }
+    in
+    if model.playing then
+        ( withStale, Cmd.none )
+
+    else
+        case model.measurement.phase of
+            Measuring ->
+                let
+                    afterTimeout =
+                        Measurement.checkTimeout posix model.startTime withStale.measurement
+                in
+                if afterTimeout.phase /= Measuring then
+                    let
+                        ( m2, cmds ) =
+                            finishMeasurement TimedOut withStale
+                    in
+                    ( m2, Cmd.batch cmds )
+
+                else
+                    ( withStale, Cmd.none )
+
+            _ ->
+                ( withStale, Cmd.none )
+
+
+beatTimeUpdate : Time.Posix -> Model -> Model
+beatTimeUpdate posix model =
+    let
+        withNow =
+            { model | now = posix }
+    in
+    if model.playing then
+        withNow
+
+    else
+        let
+            startTime =
+                case ( model.measurement.phase, model.startTime ) of
+                    ( Measuring, Nothing ) ->
+                        Just posix
+
+                    _ ->
+                        model.startTime
+        in
+        { withNow
+            | lastDataTime = Just posix
+            , startTime = startTime
+            , stale = False
+        }
+
+
 playbackTick : Model -> ( Model, Cmd Msg )
 playbackTick model =
-    case model.playbackQueue of
-        [] ->
-            ( { model | playing = False }, Cmd.none )
+    if not model.playing then
+        ( model, Cmd.none )
 
-        chunk :: rest ->
+    else
+        case model.playbackQueue of
+            [] ->
+                finishReplay model
+
+            chunk :: rest ->
+                let
+                    ( m2, cmds ) =
+                        feedBytes model chunk
+                in
+                if List.isEmpty rest then
+                    let
+                        ( m3, endCmds ) =
+                            finishReplay { m2 | playbackQueue = [] }
+                    in
+                    ( m3, Cmd.batch (cmds ++ [ endCmds ]) )
+
+                else
+                    ( { m2 | playbackQueue = rest, playing = True }
+                    , Cmd.batch cmds
+                    )
+
+
+finishReplay : Model -> ( Model, Cmd Msg )
+finishReplay model =
+    case model.measurement.phase of
+        Measuring ->
             let
-                ( m2, _ ) =
-                    feedBytes model chunk
+                ( m2, cmds ) =
+                    finishMeasurement ReplayEnded { model | playing = False, playbackQueue = [] }
             in
-            ( { m2 | playbackQueue = rest, playing = List.isEmpty rest |> not }, Cmd.none )
+            ( m2, Cmd.batch cmds )
+
+        Armed ->
+            ( { model
+                | playing = False
+                , playbackQueue = []
+                , measurement = Measurement.disarm model.measurement
+                , stale = False
+              }
+            , Cmd.none
+            )
+
+        _ ->
+            ( { model | playing = False, playbackQueue = [], stale = False }, Cmd.none )
+
+
+startReplay : Bytes.Bytes -> Model -> ( Model, Cmd Msg )
+startReplay bytes model =
+    if model.playing || (model.connection /= Disconnected && model.connection /= Unsupported) then
+        ( model, Cmd.none )
+
+    else
+        let
+            chunks =
+                chunksOf 3900 (bytesToList bytes)
+        in
+        ( { model
+            | measurement = Measurement.arm model.measurement
+            , parser = Protocol.reset model.parser
+            , playbackQueue = chunks
+            , playing = True
+            , stale = False
+            , startTime = Nothing
+            , lastDataTime = Nothing
+            , currentMeasurementId = 0
+            , dragState = NotDragging
+            , finishNotice = Nothing
+            , notice = Nothing
+            , pendingArm = False
+          }
+        , Ports.toJs (Ports.encodeSetDocumentTitle (tabTitle model.title))
+        )
 
 
 pointerDown : Float -> Float -> Model -> ( Model, Cmd Msg )
 pointerDown x y model =
-    let
-        p =
-            Geometry.clampPoint (Geometry.fromScreen model.settings.orientation model.settings.scale x y)
-    in
-    case nearestHandle model p of
+    case RateLine.nearestHandle model.settings.orientation model.settings.scale x y model.rateLines of
         Just handle ->
-            ( { model | dragState = MovingHandle handle }
-            , Cmd.none
-            )
+            ( { model | dragState = MovingHandle handle }, Cmd.none )
 
         Nothing ->
-            ( { model | dragState = Creating { start = p } }, Cmd.none )
-
-
-nearestHandle : Model -> Point -> Maybe { id : Int, isStart : Bool, offsetBeat : Float, offsetColumn : Float }
-nearestHandle model p =
-    model.rateLines
-        |> List.map
-            (\line ->
-                let
-                    ( sx, sy ) =
-                        Geometry.toScreen model.settings.orientation model.settings.scale line.start
-
-                    ( ex, ey ) =
-                        Geometry.toScreen model.settings.orientation model.settings.scale line.end
-
-                    ( px, py ) =
-                        Geometry.toScreen model.settings.orientation model.settings.scale p
-                in
-                ( line, dist px py sx sy, dist px py ex ey )
-            )
-        |> List.concatMap
-            (\( line, ds, de ) ->
-                if ds <= de && ds < 12 then
-                    [ { id = line.id, isStart = True, offsetBeat = line.start.beat - p.beat, offsetColumn = line.start.column - p.column } ]
-
-                else if de < 12 then
-                    [ { id = line.id, isStart = False, offsetBeat = line.end.beat - p.beat, offsetColumn = line.end.column - p.column } ]
-
-                else
-                    []
-            )
-        |> List.head
-
-
-dist : Float -> Float -> Float -> Float -> Float
-dist x1 y1 x2 y2 =
-    sqrt ((x1 - x2) ^ 2 + (y1 - y2) ^ 2)
+            let
+                p =
+                    Geometry.fromScreen model.settings.orientation model.settings.scale x y
+            in
+            ( { model | dragState = Creating { start = p, current = p } }, Cmd.none )
 
 
 pointerMove : Float -> Float -> Model -> ( Model, Cmd Msg )
 pointerMove x y model =
     let
         p =
-            Geometry.clampPoint (Geometry.fromScreen model.settings.orientation model.settings.scale x y)
+            Geometry.fromScreen model.settings.orientation model.settings.scale x y
     in
     case model.dragState of
         Creating { start } ->
-            ( model, Cmd.none )
+            ( { model | dragState = Creating { start = start, current = p } }, Cmd.none )
 
         MovingHandle st ->
             let
                 newPoint =
-                    { beat = clamp 0 Geometry.maxBeat (p.beat + st.offsetBeat)
-                    , column = clamp 0 Geometry.maxColumn (p.column + st.offsetColumn)
-                    }
+                    Geometry.clampPoint
+                        { beat = p.beat + st.offsetBeat
+                        , column = p.column + st.offsetColumn
+                        }
             in
-            ( { model
-                | rateLines =
-                    List.map
-                        (\line ->
-                            if line.id == st.id then
-                                if st.isStart then
-                                    { line | start = newPoint }
-
-                                else
-                                    { line | end = newPoint }
-
-                            else
-                                line
-                        )
-                        model.rateLines
-              }
+            ( { model | rateLines = RateLine.updateHandle st.id st.isStart newPoint model.rateLines }
             , Cmd.none
             )
 
         NotDragging ->
             ( model, Cmd.none )
+
+
+pointerUp : Model -> ( Model, Cmd Msg )
+pointerUp model =
+    case model.dragState of
+        Creating { start, current } ->
+            case RateLine.create model.nextRateLineId model.settings.orientation model.settings.scale start current of
+                Just line ->
+                    ( { model
+                        | rateLines = model.rateLines ++ [ line ]
+                        , nextRateLineId = model.nextRateLineId + 1
+                        , dragState = NotDragging
+                      }
+                    , Cmd.none
+                    )
+
+                Nothing ->
+                    ( { model | dragState = NotDragging }, Cmd.none )
+
+        _ ->
+            ( { model | dragState = NotDragging }, Cmd.none )
+
+
+autoScrollCmd : Settings -> Measurement -> Cmd Msg
+autoScrollCmd settings measurement =
+    if settings.autoScroll then
+        Dom.getViewportOf "graph-scroll"
+            |> Task.andThen
+                (\info ->
+                    let
+                        rows =
+                            Array.length measurement.rows
+
+                        latestBeat =
+                            toFloat (rows * 8)
+
+                        margin =
+                            60
+                    in
+                    case settings.orientation of
+                        Vertical ->
+                            let
+                                pointY =
+                                    Geometry.head + latestBeat
+
+                                targetY =
+                                    max 0 (pointY + margin - info.viewport.height)
+                            in
+                            Dom.setViewportOf "graph-scroll" info.viewport.x targetY
+
+                        Horizontal ->
+                            let
+                                pointX =
+                                    56 + latestBeat
+
+                                targetX =
+                                    max 0 (pointX + margin - info.viewport.width)
+                            in
+                            Dom.setViewportOf "graph-scroll" targetX info.viewport.y
+                )
+            |> Task.attempt (\_ -> NoOp)
+
+    else
+        Cmd.none
+
+
+currentTabTitle : Model -> String
+currentTabTitle model =
+    case model.finishNotice of
+        Just _ ->
+            "✓ 測定終了 – Time Grapher"
+
+        Nothing ->
+            tabTitle model.title
+
+
+tabTitle : String -> String
+tabTitle title =
+    let
+        trimmed =
+            String.trim title
+    in
+    if String.isEmpty trimmed then
+        "Time Grapher"
+
+    else
+        trimmed ++ " – Time Grapher"
+
+
+formatTimestamp : Time.Zone -> Time.Posix -> String
+formatTimestamp zone posix =
+    String.padLeft 4 '0' (String.fromInt (Time.toYear zone posix))
+        ++ String.padLeft 2 '0' (String.fromInt (monthNumber (Time.toMonth zone posix)))
+        ++ String.padLeft 2 '0' (String.fromInt (Time.toDay zone posix))
+        ++ "_"
+        ++ String.padLeft 2 '0' (String.fromInt (Time.toHour zone posix))
+        ++ String.padLeft 2 '0' (String.fromInt (Time.toMinute zone posix))
+        ++ String.padLeft 2 '0' (String.fromInt (Time.toSecond zone posix))
+
+
+monthNumber : Time.Month -> Int
+monthNumber month =
+    case month of
+        Time.Jan ->
+            1
+
+        Time.Feb ->
+            2
+
+        Time.Mar ->
+            3
+
+        Time.Apr ->
+            4
+
+        Time.May ->
+            5
+
+        Time.Jun ->
+            6
+
+        Time.Jul ->
+            7
+
+        Time.Aug ->
+            8
+
+        Time.Sep ->
+            9
+
+        Time.Oct ->
+            10
+
+        Time.Nov ->
+            11
+
+        Time.Dec ->
+            12
+
+
+sanitizeFilename : String -> String -> String
+sanitizeFilename initial raw =
+    let
+        trimmed =
+            trimTrailingDots raw
+
+        replaced =
+            String.map
+                (\c ->
+                    if isForbiddenChar c then
+                        '_'
+
+                    else
+                        c
+                )
+                trimmed
+    in
+    if String.isEmpty replaced then
+        initial
+
+    else
+        replaced
+
+
+trimTrailingDots : String -> String
+trimTrailingDots s =
+    let
+        trimmed =
+            String.trim s
+    in
+    if String.endsWith "." trimmed then
+        trimTrailingDots (String.dropRight 1 trimmed)
+
+    else
+        trimmed
+
+
+isForbiddenChar : Char -> Bool
+isForbiddenChar c =
+    let
+        code =
+            Char.toCode c
+    in
+    isControlChar c
+        || List.member c [ '\\', '/', ':', '*', '?', '"', '<', '>', '|' ]
+        || code == 127
+
+
+isControlChar : Char -> Bool
+isControlChar c =
+    let
+        code =
+            Char.toCode c
+    in
+    code < 32 || (code >= 127 && code <= 159)
+
+
+finalFilename : String -> String -> String
+finalFilename initial raw =
+    let
+        base =
+            sanitizeFilename initial raw
+    in
+    if String.endsWith ".png" (String.toLower base) then
+        base
+
+    else
+        base ++ ".png"
+
+
+normalizeCondition : String -> String
+normalizeCondition text =
+    text
+        |> String.filter (\c -> not (isControlChar c))
+        |> String.trim
+
+
+showNoBeats : Measurement -> Bool -> Bool
+showNoBeats measurement anyBeats =
+    case measurement.phase of
+        Ended _ ->
+            not anyBeats && String.contains "F=0.0" measurement.condition
+
+        _ ->
+            False
 
 
 bytesToList : Bytes.Bytes -> List Int
@@ -632,7 +1270,7 @@ bytesToList bytes =
         )
         bytes
     |> Maybe.withDefault []
-        |> List.reverse
+    |> List.reverse
 
 
 chunksOf : Int -> List a -> List (List a)

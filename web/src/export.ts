@@ -39,14 +39,17 @@ export async function downloadPng(blob: Blob, filename: string): Promise<void> {
     a.click();
     a.remove();
   } finally {
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }
 
 export async function copyPng(svg: SVGSVGElement): Promise<void> {
+  if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+    throw new Error('clipboard unavailable');
+  }
+  // ユーザー操作の有効期限に間に合うよう、Promise を渡して即座に呼ぶ。
   const blobPromise = svgToPngBlob(svg);
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobPromise })]);
-  // ensure the promise resolves (surface errors)
   await blobPromise;
 }
 
