@@ -66,20 +66,38 @@ decode : Decode.Decoder Settings
 decode =
     Decode.map2
         (\version rest -> { rest | version = version })
-        (Decode.field "version" (Decode.maybe Decode.int |> Decode.map (Maybe.withDefault default.version)))
+        (fieldOr "version" Decode.int default.version)
         (Decode.map8
             (\orientation scale autoScroll showTicks showRateLines notifyFinish printPosition autoConnect ->
-                Settings default.version orientation scale autoScroll showTicks showRateLines notifyFinish printPosition autoConnect
+                { version = default.version
+                , orientation = orientation
+                , scale = scale
+                , autoScroll = autoScroll
+                , showTicks = showTicks
+                , showRateLines = showRateLines
+                , notifyFinish = notifyFinish
+                , printPosition = printPosition
+                , autoConnect = autoConnect
+                }
             )
-            (Decode.field "orientation" (Decode.maybe orientationDecoder |> Decode.map (Maybe.withDefault default.orientation)))
-            (Decode.field "scale" (Decode.maybe Decode.float |> Decode.map (Maybe.withDefault default.scale >> validateScale)))
-            (Decode.field "autoScroll" (Decode.maybe Decode.bool |> Decode.map (Maybe.withDefault default.autoScroll)))
-            (Decode.field "showTicks" (Decode.maybe Decode.bool |> Decode.map (Maybe.withDefault default.showTicks)))
-            (Decode.field "showRateLines" (Decode.maybe Decode.bool |> Decode.map (Maybe.withDefault default.showRateLines)))
-            (Decode.field "notifyFinish" (Decode.maybe Decode.bool |> Decode.map (Maybe.withDefault default.notifyFinish)))
-            (Decode.field "printPosition" (Decode.maybe printPositionDecoder |> Decode.map (Maybe.withDefault default.printPosition)))
-            (Decode.field "autoConnect" (Decode.maybe Decode.bool |> Decode.map (Maybe.withDefault default.autoConnect)))
+            (fieldOr "orientation" orientationDecoder default.orientation)
+            (fieldOr "scale" Decode.float default.scale |> Decode.map validateScale)
+            (fieldOr "autoScroll" Decode.bool default.autoScroll)
+            (fieldOr "showTicks" Decode.bool default.showTicks)
+            (fieldOr "showRateLines" Decode.bool default.showRateLines)
+            (fieldOr "notifyFinish" Decode.bool default.notifyFinish)
+            (fieldOr "printPosition" printPositionDecoder default.printPosition)
+            (fieldOr "autoConnect" Decode.bool default.autoConnect)
         )
+
+
+fieldOr : String -> Decode.Decoder a -> a -> Decode.Decoder a
+fieldOr key decoder fallback =
+    Decode.oneOf
+        [ Decode.maybe (Decode.field key decoder)
+            |> Decode.map (Maybe.withDefault fallback)
+        , Decode.succeed fallback
+        ]
 
 
 validateScale : Float -> Float

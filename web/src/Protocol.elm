@@ -7,15 +7,15 @@ type Parser
     = Seek { pendingGs : Bool }
     | Command { text : List Int, overflowed : Bool }
     | Gs { text : List Int, overflowed : Bool }
-    | RowHeader { text : List Int, overflowed : Bool, remaining : Int, header : List Int }
-    | RowData { bytes : List Int }
+    | RowHeader { remaining : Int, header : List Int }
+    | RowData { remaining : Int, bytesRev : List Int }
     | RowTrailer { remaining : Int, first : List Int }
     | Text { text : List Int, overflowed : Bool }
-    | Skip { remaining : Int, next : NextState }
+    | Skip { remaining : Int, dest : SkipDest }
 
 
-type NextState
-    = ToCommand
+type SkipDest
+    = ToCommand { text : List Int, overflowed : Bool }
     | ToText
 
 
@@ -29,7 +29,7 @@ reset _ =
     initial
 
 
-{-| 1バイトずつ処理する。受信区切りで結果が変わらない。-}
+{-| 1バイトずつ処理する。受信の区切り位置で結果が変わらない。 -}
 feed : Parser -> Int -> ( Parser, List Event )
 feed parser byte =
     case parser of
@@ -38,7 +38,7 @@ feed parser byte =
                 ( Seek { pendingGs = True }, [] )
 
             else if byte == 42 && st.pendingGs then
-                ( RowHeader { text = [], overflowed = False, remaining = 2, header = [] }, [] )
+                ( RowHeader { remaining = 2, header = [] }, [] )
 
             else
                 ( Seek { pendingGs = False }, [] )
@@ -49,107 +49,109 @@ feed parser byte =
                     ( Gs st, [] )
 
                 18 ->
-                    ( Skip { remaining = 2, next = ToCommand }, [] )
+                    ( Skip { remaining = 2, dest = ToCommand st }, [] )
 
                 27 ->
-                    ( Skip { remaining = 1, next = ToCommand }, [] )
+                    ( Skip { remaining = 1, dest = ToCommand st }, [] )
 
                 10 ->
-                    ( Command { text = [], overflowed = False }, [ TextLine (List.reverse st.text) ])
+                    ( Command { text = [], overflowed = False }, [ TextLine (List.reverse st.text) ] )
 
                 _ ->
-                    ( Command (appendText st byte), [] )
+                    let
+                        ( st2, evs ) =
+                            appendText st byte
+                    in
+                    ( Command st2, evs )
 
         Gs st ->
             case byte of
                 42 ->
-                    ( RowHeader { text = [], overflowed = False, remaining = 2, header = [] }, [] )
+                    ( RowHeader { remaining = 2, header = [] }, [] )
 
                 47 ->
-                    ( Skip { remaining = 3, next = ToText }, [] )
+                    ( Skip { remaining = 3, dest = ToText }, [] )
 
                 _ ->
-                    ( Command (appendText { text = [], overflowed = False } byte), [ ProtocolWarning { code = "gs-unknown", count = 1 } ] )
+                    ( Command st, [ ProtocolWarning { code = "gs-unknown", count = 1 } ] )
 
         RowHeader st ->
             let
                 header =
                     st.header ++ [ byte ]
             in
-            if List.length header == 2 then
-                ( RowData { bytes = [] }
-                , if header /= [ 48, 1 ] then
-                    [ ProtocolWarning { code = "row-header", count = 1 } ]
+            if st.remaining > 1 then
+                ( RowHeader { remaining = st.remaining - 1, header = header }, [] )
 
-                  else
-                    []
+            else if header == [ 48, 1 ] then
+                ( RowData { remaining = 384, bytesRev = [] }, [] )
+
+            else
+                ( RowData { remaining = 384, bytesRev = [] }
+                , [ ProtocolWarning { code = "row-header", count = 1 } ]
                 )
 
-            else
-                ( RowHeader { st | header = header }, [] )
-
         RowData st ->
-            let
-                bytes =
-                    st.bytes ++ [ byte ]
-            in
-            if List.length bytes == 384 then
-                ( RowTrailer { remaining = 3, first = [] }, [ RowReceived bytes ] )
+            if st.remaining > 1 then
+                ( RowData { remaining = st.remaining - 1, bytesRev = byte :: st.bytesRev }, [] )
 
             else
-                ( RowData { bytes = bytes }, [] )
+                ( RowTrailer { remaining = 3, first = [] }
+                , [ RowReceived (List.reverse (byte :: st.bytesRev)) ]
+                )
 
         RowTrailer st ->
             let
                 first =
                     st.first ++ [ byte ]
-                remaining =
-                    st.remaining - 1
             in
-            if remaining == 0 then
-                ( Command { text = [], overflowed = False }
-                , if List.take 2 first /= [ 29, 47 ] then
-                    [ ProtocolWarning { code = "row-trailer", count = 1 } ]
+            if st.remaining > 1 then
+                ( RowTrailer { remaining = st.remaining - 1, first = first }, [] )
 
-                  else
-                    []
+            else if List.take 2 first /= [ 29, 47 ] then
+                ( Command { text = [], overflowed = False }
+                , [ ProtocolWarning { code = "row-trailer", count = 1 } ]
                 )
 
             else
-                ( RowTrailer { remaining = remaining, first = first }, [] )
+                ( Command { text = [], overflowed = False }, [] )
 
         Text st ->
-            case byte of
-                10 ->
-                    ( Command { text = [], overflowed = False }, [ TextLine (List.reverse st.text) ])
+            if byte == 10 then
+                ( Command { text = [], overflowed = False }, [ TextLine (List.reverse st.text) ] )
 
-                _ ->
-                    ( Text (appendText st byte), [] )
+            else
+                let
+                    ( st2, evs ) =
+                        appendText st byte
+                in
+                ( Text st2, evs )
 
         Skip st ->
-            let
-                remaining =
-                    st.remaining - 1
-            in
-            if remaining == 0 then
-                case st.next of
-                    ToCommand ->
-                        ( Command { text = [], overflowed = False }, [] )
+            if st.remaining > 1 then
+                ( Skip { remaining = st.remaining - 1, dest = st.dest }, [] )
+
+            else
+                case st.dest of
+                    ToCommand commandState ->
+                        ( Command commandState, [] )
 
                     ToText ->
                         ( Text { text = [], overflowed = False }, [] )
 
-            else
-                ( Skip { remaining = remaining, next = st.next }, [] )
 
-
-appendText : { text : List Int, overflowed : Bool } -> Int -> { text : List Int, overflowed : Bool }
+appendText :
+    { text : List Int, overflowed : Bool }
+    -> Int
+    -> ( { text : List Int, overflowed : Bool }, List Event )
 appendText st byte =
     if List.length st.text < 256 then
-        { text = byte :: st.text, overflowed = st.overflowed }
+        ( { st | text = byte :: st.text }, [] )
 
     else if st.overflowed then
-        st
+        ( st, [] )
 
     else
-        { st | overflowed = True }
+        ( { st | overflowed = True }
+        , [ ProtocolWarning { code = "text-overflow", count = 1 } ]
+        )

@@ -1,6 +1,7 @@
 module Types exposing
     ( Connection(..)
     , Phase(..)
+    , EndReason(..)
     , Warning
     , Row
     , Measurement
@@ -24,10 +25,19 @@ type Connection
 
 
 type Phase
-    = Waiting
+    = Idle
+    | Armed
     | Measuring
-    | Finished
-    | Interrupted
+    | Ended EndReason
+
+
+type EndReason
+    = Completed
+    | StoppedEarly
+    | StoppedInApp
+    | TimedOut
+    | ConnectionLost
+    | ReplayEnded
 
 
 type alias Warning =

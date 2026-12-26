@@ -1,24 +1,87 @@
-// Generate a sample .bin fixture: header + 20 rows + trailer + Shift_JIS text.
-// Usage: node scripts/make-fixture.mjs [output]
-import { writeFileSync } from 'node:fs';
+// 設計書 11.1 の合成データを生成する。
+// 使い方: node scripts/make-fixture.mjs [出力ディレクトリ]
+// 既定の出力先は tests-ts/fixtures。
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-const bytes = [];
-// header: 1D 2A m a b (start of rows)
-bytes.push(0x1d, 0x2a, 1, 0, 0);
-// 20 rows: 1D 2A m a b, 384 data bytes, 1D 0D
-for (let row = 0; row < 20; row++) {
-  bytes.push(0x1d, 0x2a, 1, 0, 0);
-  for (let col = 0; col < 384; col++) {
-    // one beat near the centre, drifting slightly
-    const beatCol = 190 + row;
-    bytes.push(col === beatCol ? 0x80 : 0x00);
-  }
-  bytes.push(0x1d, 0x2f, 1);
+const outDir = process.argv[2] ?? 'tests-ts/fixtures';
+mkdirSync(outDir, { recursive: true });
+
+const mod = (x, n) => ((x % n) + n) % n;
+
+// column(beat) = 12 + floor((180 - rate * beat / 120) mod 360)
+function columnFor(rate, beat) {
+  return 12 + Math.floor(mod(180 - (rate * beat) / 120, 360));
 }
-// trailer: 1D 2F m a b, text (Shift_JIS "条件"), 0A
-bytes.push(0x1d, 0x2f, 1, 0, 0);
-// "条件" in Shift_JIS: 0xBE 0xAD 0xB8 0xD3
-bytes.push(0x8f, 0xf0, 0x8c, 0x8f, 0x0a);
 
-writeFileSync(process.argv[2] ?? 'fixture.bin', Buffer.from(bytes));
-console.log(`wrote ${bytes.length} bytes`);
+// rate は数値または数値の配列（2本線）。rows は行数（1行 = 8打点）。
+function buildRows(rates, rows) {
+  const list = Array.isArray(rates) ? rates : [rates];
+  const out = [];
+  for (let row = 0; row < rows; row++) {
+    const image = new Uint8Array(384);
+    for (let bit = 0; bit < 8; bit++) {
+      const beat = row * 8 + bit;
+      for (const rate of list) {
+        const col = columnFor(rate, beat);
+        image[col] |= 0x80 >> bit;
+      }
+    }
+    out.push(image);
+  }
+  return out;
+}
+
+function rowBytes(image) {
+  return [0x1d, 0x2a, 0x30, 0x01, ...image, 0x1d, 0x2f, 0x00];
+}
+
+function ascii(text) {
+  return [...text].map((c) => c.charCodeAt(0));
+}
+
+const START = [0x1b, 0x40, 0x12, 0x41, 0x00, 0x1b, 0x40];
+const BETWEEN = [0x1b, 0x40];
+const END_PREFIX = [0x1d, 0x2f, 0x00, 0x1b, 0x40];
+const END_SUFFIX = [0x00, 0x0a];
+
+function telegram({ rates, rows, textBytes, end = true }) {
+  const bytes = [...START];
+  const images = buildRows(rates, rows);
+  images.forEach((image, i) => {
+    if (i > 0) bytes.push(...BETWEEN);
+    bytes.push(...rowBytes(image));
+  });
+  if (end) {
+    bytes.push(...END_PREFIX, ...textBytes, ...END_SUFFIX);
+  }
+  return Uint8Array.from(bytes);
+}
+
+const defaultText = ascii(' No.12/26_13:00:00_+25C3  F=6.0');
+const japaneseText = [
+  ...ascii(' No.12/26_13:00:00_+25C3  F=6.0 '),
+  // Shift_JIS "確認用"
+  0x8a, 0x6d, 0x94, 0x46, 0x97, 0x70,
+];
+
+const fixtures = {
+  'rate0.bin': telegram({ rates: 0, rows: 40, textBytes: defaultText }),
+  'rate_plus20.bin': telegram({ rates: 20, rows: 150, textBytes: defaultText }),
+  'rate_minus20.bin': telegram({ rates: -20, rows: 40, textBytes: defaultText }),
+  'rate_plus60.bin': telegram({ rates: 60, rows: 40, textBytes: defaultText }),
+  'two_lines.bin': telegram({ rates: [20, -20], rows: 40, textBytes: defaultText }),
+  'short100.bin': telegram({ rates: 0, rows: 100, textBytes: defaultText }),
+  'no_trailer.bin': telegram({ rates: 0, rows: 10, textBytes: defaultText, end: false }),
+  'japanese.bin': telegram({ rates: 0, rows: 10, textBytes: japaneseText }),
+  'two_measurements.bin': Uint8Array.from([
+    ...telegram({ rates: 0, rows: 5, textBytes: ascii(' No.01/01_00:00:00_+20C0  F=5.0') }),
+    ...telegram({ rates: 0, rows: 5, textBytes: ascii(' No.01/01_00:01:00_+21C0  F=5.0') }),
+  ]),
+};
+
+for (const [name, bytes] of Object.entries(fixtures)) {
+  const path = join(outDir, name);
+  writeFileSync(path, bytes);
+  console.log(`wrote ${path} (${bytes.length} bytes)`);
+}

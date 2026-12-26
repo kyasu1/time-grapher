@@ -5,6 +5,12 @@ import Geometry
 import Test exposing (Test)
 import Types exposing (Orientation(..), Point)
 
+
+bytesWith : Int -> Int -> List Int
+bytesWith column byte =
+    List.repeat column 0 ++ [ byte ] ++ List.repeat (383 - column) 0
+
+
 suite : Test
 suite =
     Test.describe "Geometry"
@@ -12,14 +18,110 @@ suite =
             \_ -> Expect.equal 448 (Geometry.graphWidth Vertical 1.0)
         , Test.test "横向きの高さ" <|
             \_ -> Expect.equal 496 (Geometry.graphHeight Horizontal 1.0)
+        , Test.test "横向きの幅と縦向きの高さ" <|
+            \_ ->
+                Expect.equal ( 3084, 3076 )
+                    ( Geometry.graphWidth Horizontal 1.0, Geometry.graphHeight Vertical 1.0 )
         , Test.test "倍率0.5で短軸が半分" <|
             \_ -> Expect.equal 256 (Geometry.graphWidth Vertical 0.5)
-        , Test.test "レート計算" <|
+        , Test.test "列0の0x80は (beat 0, column 0)" <|
             \_ ->
-                Geometry.rate { beat = 0, column = 100 } { beat = 1000, column = 100 }
-                    |> Expect.equal 0.0
-        , Test.test "レートの書式" <|
+                Geometry.rowPoints 0 (bytesWith 0 0x80)
+                    |> Expect.equal [ { beat = 0, column = 0 } ]
+        , Test.test "列0の0x01は (beat 7, column 0)" <|
             \_ ->
-                Geometry.formatRate { beat = 0, column = 100 } { beat = 1000, column = 200 }
-                    |> Expect.equal "-12 秒/日"
+                Geometry.rowPoints 0 (bytesWith 0 0x01)
+                    |> Expect.equal [ { beat = 7, column = 0 } ]
+        , Test.test "点 (0,192) と (1080,12) の日差は +20.0" <|
+            \_ ->
+                Geometry.rate { beat = 0, column = 192 } { beat = 1080, column = 12 }
+                    |> Expect.within (Expect.Absolute 1.0e-9) 20.0
+        , Test.test "点 (0,192) と (1080,372) の日差は -20.0" <|
+            \_ ->
+                Geometry.rate { beat = 0, column = 192 } { beat = 1080, column = 372 }
+                    |> Expect.within (Expect.Absolute 1.0e-9) -20.0
+        , Test.test "日差の書式は小数1桁と符号" <|
+            \_ ->
+                Expect.equal [ "+20.0 秒/日", "-12.0 秒/日", "0.0 秒/日", "—" ]
+                    [ Geometry.formatRate { beat = 0, column = 192 } { beat = 1080, column = 12 }
+                    , Geometry.formatRate { beat = 0, column = 100 } { beat = 1000, column = 200 }
+                    , Geometry.formatRate { beat = 0, column = 100 } { beat = 1000, column = 100 }
+                    , Geometry.formatRate { beat = 0, column = 100 } { beat = 7, column = 200 }
+                    ]
+        , Test.test "両表示・全倍率で座標変換と逆変換が元に戻り日差が変わらない" <|
+            \_ ->
+                let
+                    points =
+                        [ { beat = 0, column = 0 }
+                        , { beat = 123, column = 45.5 }
+                        , { beat = 1080, column = 12 }
+                        , { beat = 3000, column = 384 }
+                        ]
+
+                    check o s =
+                        let
+                            roundTrip p =
+                                let
+                                    ( x, y ) =
+                                        Geometry.toScreen o s p
+                                in
+                                Geometry.fromScreen o s x y
+                        in
+                        List.map roundTrip points
+                            |> List.map2
+                                (\a b ->
+                                    abs (a.beat - b.beat) < 1.0e-6 && abs (a.column - b.column) < 1.0e-6
+                                )
+                                points
+                            |> List.all identity
+
+                    rateUnchanged o s =
+                        let
+                            a =
+                                { beat = 0, column = 192 }
+
+                            b =
+                                { beat = 1080, column = 12 }
+                        in
+                        let
+                            ( ax, ay ) =
+                                Geometry.toScreen o s a
+
+                            ( bx, by ) =
+                                Geometry.toScreen o s b
+                        in
+                        abs (Geometry.rate a b - Geometry.rate (Geometry.fromScreen o s ax ay) (Geometry.fromScreen o s bx by)) < 1.0e-6
+                in
+                Expect.equal True
+                    (List.all
+                        (\o ->
+                            List.all
+                                (\s -> check o s && rateUnchanged o s)
+                                [ 1.0, 0.7, 0.5 ]
+                        )
+                        [ Horizontal, Vertical ]
+                    )
+        , Test.test "側面の目盛り位置" <|
+            \_ ->
+                Expect.equal
+                    ( [ ( 60, 360 ), ( 20, 1080 ), ( 8, 2700 ) ]
+                    , 21
+                    )
+                    ( List.filter
+                        (\( v, _ ) -> v == 60 || v == 20 || v == 8)
+                        Geometry.sideTicks
+                    , List.length Geometry.sideTicks
+                    )
+        , Test.test "終端の目盛り位置と符号" <|
+            \_ ->
+                Expect.equal
+                    [ ( 0, 192 ), ( 1, 167 ), ( -1, 217 ), ( 7, 17 ), ( -7, 367 ) ]
+                    (List.filter (\( v, _ ) -> v == 0 || v == 1 || v == -1 || v == 7 || v == -7) Geometry.endTicks)
+        , Test.test "rowPath は黒点を含み、短軸方向の連続点をまとめる" <|
+            \_ ->
+                Expect.equal
+                    ( True, True )
+                    ( Geometry.rowPath 0 (List.repeat 190 0 ++ [ 128 ] ++ List.repeat 193 0) /= ""
+                    , Geometry.rowPath 0 (bytesWith 0 0x80) == "M0 0h1v1h-1z"
+                    )
         ]

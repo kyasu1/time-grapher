@@ -13,7 +13,9 @@ module Geometry exposing
     , clampPoint
     , sideTicks
     , endTicks
+    , rowPoints
     , rowPath
+    , bitSet
     )
 
 import Bitwise
@@ -79,14 +81,16 @@ fromScreen : Orientation -> Float -> Float -> Float -> Point
 fromScreen o s x y =
     case o of
         Vertical ->
-            { beat = clamp 0 maxBeat (y - head)
-            , column = clamp 0 maxColumn ((x - side) / s)
-            }
+            clampPoint
+                { beat = y - head
+                , column = (x - side) / s
+                }
 
         Horizontal ->
-            { beat = clamp 0 maxBeat (x - 56)
-            , column = clamp 0 maxColumn ((y - head - side) / s)
-            }
+            clampPoint
+                { beat = x - 56
+                , column = (y - head - side) / s
+                }
 
 
 rate : Point -> Point -> Float
@@ -110,13 +114,13 @@ formatRate a b =
     else
         let
             r =
-                rate a b
+                roundTo1 (rate a b)
         in
         if r > 0 then
-            "+" ++ String.fromFloat (roundTo1 r) ++ " 秒/日"
+            "+" ++ formatOneDecimal r ++ " 秒/日"
 
         else if r < 0 then
-            String.fromFloat (roundTo1 r) ++ " 秒/日"
+            formatOneDecimal r ++ " 秒/日"
 
         else
             "0.0 秒/日"
@@ -127,6 +131,22 @@ roundTo1 x =
     toFloat (round (x * 10)) / 10
 
 
+formatOneDecimal : Float -> String
+formatOneDecimal x =
+    let
+        scaled =
+            round (abs x * 10)
+
+        sign =
+            if x < 0 then
+                "-"
+
+            else
+                ""
+    in
+    sign ++ String.fromInt (scaled // 10) ++ "." ++ String.fromInt (modBy 10 scaled)
+
+
 clampPoint : Point -> Point
 clampPoint p =
     { beat = clamp 0 maxBeat p.beat
@@ -134,19 +154,17 @@ clampPoint p =
     }
 
 
-{-| 側面目盛り: (値, beat位置). 正側は column 0 外側、負側は column 384 外側。
--}
+{-| 側面目盛り: (値, beat位置)。正側は column 0 外側、負側は column 384 外側。 -}
 sideTicks : List ( Int, Float )
 sideTicks =
     let
         values =
-            [ 60, 55, 50, 45, 40, 35, 30, 25, 20 ] ++ List.range 19 8
+            [ 60, 55, 50, 45, 40, 35, 30, 25, 20 ] ++ (List.range 8 19 |> List.reverse)
     in
     List.map (\v -> ( v, 21600 / toFloat v )) values
 
 
-{-| 終端目盛り: (値, column位置, 正/負). 0 は黒、それ以外は正=赤・負=青。
--}
+{-| 終端目盛り: (値, column位置)。0 は黒、それ以外は正=赤・負=青。 -}
 endTicks : List ( Int, Float )
 endTicks =
     List.concatMap
@@ -160,46 +178,79 @@ endTicks =
         (List.range 0 7)
 
 
-{-| 行バイト列 (384バイト) を、論理座標 (column, beat) の path にする。
-連続する打点は1つの矩形にまとめる。-}
+{-| byte の bit (0 = 最上位ビット) が立っているか。 -}
+bitSet : Int -> Int -> Bool
+bitSet byte bit =
+    Bitwise.and byte (Bitwise.shiftRightBy bit 0x80) /= 0
+
+
+{-| 行の全打点を論理座標 (beat, column) にする。 -}
+rowPoints : Int -> List Int -> List Point
+rowPoints rowIndex bytes =
+    List.concatMap
+        (\( column, byte ) ->
+            List.filterMap
+                (\bit ->
+                    if Bitwise.and byte (Bitwise.shiftRightBy bit 0x80) /= 0 then
+                        Just { beat = toFloat (rowIndex * 8 + bit), column = toFloat column }
+
+                    else
+                        Nothing
+                )
+                (List.range 0 7)
+        )
+        (List.indexedMap (\i b -> ( i, b )) bytes)
+
+
+{-| 行バイト列 (384バイト) を論理座標の path にする。
+短軸方向（column）に連続する点は1つの矩形にまとめる。 -}
 rowPath : Int -> List Int -> String
 rowPath rowIndex bytes =
-    let
-        points : List ( Int, Int )
-        points =
-            List.concatMap
-                (\( column, byte ) ->
+    List.concatMap
+        (\bit ->
+            let
+                columns =
                     List.filterMap
-                        (\bit ->
+                        (\( column, byte ) ->
                             if Bitwise.and byte (Bitwise.shiftRightBy bit 0x80) /= 0 then
-                                Just ( column, rowIndex * 8 + bit )
+                                Just column
 
                             else
                                 Nothing
                         )
-                        (List.range 0 7)
-                )
-                (List.indexedMap (\i b -> ( i, b )) bytes)
+                        (List.indexedMap (\i b -> ( i, b )) bytes)
 
-        -- points は column 昇順・beat 昇順。連続 beat を矩形にまとめる。
-        runs : List ( Int, Int, Int )
-        runs =
-            List.foldl
-                (\( c, b ) acc ->
-                    case acc of
-                        ( c2, b1, b2 ) :: rest ->
-                            if c == c2 && b == b2 + 1 then
-                                ( c, b1, b ) :: rest
+                beat =
+                    rowIndex * 8 + bit
+            in
+            runs columns
+                |> List.map
+                    (\( c1, c2 ) ->
+                        let
+                            width =
+                                c2 - c1 + 1
+                        in
+                        "M" ++ String.fromInt c1 ++ " " ++ String.fromInt beat ++ "h" ++ String.fromInt width ++ "v1h-" ++ String.fromInt width ++ "z"
+                    )
+        )
+        (List.range 0 7)
+    |> String.join ""
 
-                            else
-                                ( c, b, b ) :: acc
 
-                        [] ->
-                            [ ( c, b, b ) ]
-                )
-                []
-                points
+runs : List Int -> List ( Int, Int )
+runs columns =
+    let
+        step c acc =
+            case acc of
+                ( start, end ) :: rest ->
+                    if c == end + 1 then
+                        ( start, c ) :: rest
+
+                    else
+                        ( c, c ) :: acc
+
+                [] ->
+                    [ ( c, c ) ]
     in
-    runs
-        |> List.map (\( c, b1, b2 ) -> "M" ++ String.fromInt c ++ " " ++ String.fromInt b1 ++ "h1v" ++ String.fromInt (b2 - b1 + 1))
-        |> String.join " "
+    List.foldl step [] columns
+        |> List.reverse
