@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Time Grapher デザイン案（claude）</title>
+<style>
+:root{
+  --steel:#1c3767; --steel-deep:#132849; --steel-lit:#2f5cab;
+  --dial:#dbe1e6; --plate:#f3f5f7; --rule:#b4bfc9;
+  --ink:#17212d; --ink-2:#465463;
+  --ruby:#b0143a; --jade:#0a7450; --amber:#f5b82e; --amber-ink:#3b2900;
+  --num:"DIN Alternate","Bahnschrift","Avenir Next","Hiragino Sans",sans-serif;
+  --text:"Hiragino Sans","Yu Gothic UI","Noto Sans JP",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--dial);color:var(--ink);font:14px/1.6 var(--text);padding-bottom:84px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #ff9d1c;outline-offset:2px}
+[hidden]{display:none!important}
+
+/* 上部バー */
+.top{background:var(--steel);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:10px 20px}
+.top h1{font-size:17px;font-weight:600;margin:0}
+.conn{display:flex;align-items:center;border-radius:999px;background:#fff;color:var(--ink);overflow:hidden}
+.conn .state{display:flex;align-items:center;gap:8px;padding:5px 14px 5px 10px;font-weight:600}
+.conn .state svg{width:18px;height:18px;flex:none}
+.conn button{border:0;background:none;border-left:1px solid currentColor;padding:5px 16px 5px 13px}
+.conn button:hover{text-decoration:underline}
+.conn button:focus-visible{outline-offset:-4px}
+.conn[data-c=off]{background:#c9d1d9;color:#26313d}
+.conn[data-c=busy]{background:var(--amber);color:var(--amber-ink)}
+.conn[data-c=on]{background:var(--jade);color:#fff}
+.conn[data-c=lost]{background:var(--ruby);color:#fff}
+.conn[data-c=none]{background:#fff;color:#26313d;outline:2px dashed #c9d1d9;outline-offset:2px}
+.conn[data-c=busy] svg{animation:turn 1.4s linear infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+.out{margin-left:auto;display:flex;gap:4px}
+.out button{background:none;border:0;color:#fff;padding:7px 14px;border-radius:6px}
+.out button:hover:not(:disabled){background:var(--steel-lit)}
+.out button:disabled{color:#a9b8d2;cursor:not-allowed}
+
+/* 測定の帯 */
+.run{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:8px 28px;padding:16px 20px;background:var(--plate)}
+.run[data-tone=wait]{background:var(--amber);color:var(--amber-ink)}
+.run[data-tone=live]{background:var(--steel-deep);color:#fff}
+.run h2{margin:0;font-size:22px;line-height:1.35;font-weight:600}
+.run p{margin:2px 0 0}
+.count{font-family:var(--num);font-size:30px;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
+.count small{font:13px var(--text);margin-left:4px}
+.count+.count{margin-top:7px;font-size:18px}
+.btns{display:flex;gap:8px;align-items:center}
+.main{border:0;border-radius:8px;padding:12px 24px;font-weight:600;font-size:16px;background:var(--steel);color:#fff}
+.main:hover{background:var(--steel-lit)}
+.run[data-tone=wait] .main{background:var(--amber-ink);color:#fff}
+.run[data-tone=live] .main{background:#fff;color:var(--ruby)}
+.sub{border:0;background:none;padding:10px 12px;border-radius:8px;text-decoration:underline;text-underline-offset:3px}
+.knob{display:inline-block;width:.85em;height:.85em;border-radius:50%;background:#d2142f;border:2px solid #fff;box-shadow:0 0 0 1px var(--amber-ink);vertical-align:-.06em;margin:0 .25em}
+
+/* 進み具合: 3000打点を右端とする線 */
+.prog{height:5px;background:#c5ced6}
+.prog i{display:block;height:100%;background:var(--jade)}
+.prog.cut i{background:var(--ruby)}
+.main:disabled{background:#8794a3;color:#fff;cursor:not-allowed}
+
+/* 知らせ */
+.note{padding:10px 20px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}
+.note.err{background:#fbe3e8;color:#7d0b27;border-left:8px solid var(--ruby)}
+.note .plain{color:var(--ink);margin-left:auto}
+.note.warn{background:#fdf0cc;color:#4d3800;border-left:8px solid var(--amber)}
+.note summary{cursor:pointer;font-weight:600}
+.note ul{margin:4px 0 0;padding-left:20px}
+
+/* 記録紙 */
+.tools{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;padding:12px 20px 10px}
+.title{flex:1 1 220px;max-width:380px;border:0;border-bottom:2px solid var(--rule);background:none;padding:4px 2px;font-size:17px}
+.title::placeholder{color:#55636f}
+.seg{display:inline-flex;align-items:center;gap:8px}
+.seg>div{display:inline-flex;background:#c5ced6;border-radius:7px;padding:2px}
+.seg button{border:0;background:none;padding:4px 12px;border-radius:5px}
+.seg button[aria-pressed=true]{background:#fff;font-weight:600}
+.chk{display:inline-flex;gap:6px;align-items:center}
+.chk input{accent-color:var(--steel);width:16px;height:16px;margin:0}
+.stage{display:block}
+.paper{background:#fff;overflow:auto;max-height:560px;border-block:1px solid var(--rule)}
+.sheet{position:relative;display:block}
+.sheet img,.sheet svg{position:absolute;inset:0;display:block}
+.sheet i{position:absolute;background:#fff}
+.paper .steps{padding:38px 20px 42px;max-width:760px;margin:0 auto}
+.steps h3{font-size:18px;margin:0 0 14px}
+.steps ol{list-style:none;margin:0;padding:0;counter-reset:s}
+.steps li{counter-increment:s;display:grid;grid-template-columns:42px 1fr;padding:11px 0;border-top:1px solid #dde3e8}
+.steps li::before{content:counter(s);font:26px/1 var(--num);color:var(--steel)}
+.steps .knob{box-shadow:0 0 0 1px #888}
+
+/* 読み取り */
+.under{display:grid;grid-template-columns:auto minmax(260px,1fr) minmax(300px,1.1fr);gap:0 36px;padding:20px}
+.dialbox{text-align:center}
+.dialbox svg{width:212px;height:212px;display:block;margin:auto}
+.under h3{font-size:15px;margin:0 0 8px}
+.lines{list-style:none;margin:0;padding:0}
+.lines li{display:flex;align-items:center;gap:10px;border-top:1px solid var(--rule)}
+.lines .pick{flex:1;display:flex;gap:14px;align-items:baseline;border:0;background:none;padding:8px 6px;text-align:left}
+.lines .pick b{font:20px/1 var(--num);min-width:3.2em}
+.lines [aria-pressed=true]{background:#fff;box-shadow:inset 4px 0 var(--ruby)}
+.link{border:0;background:none;text-decoration:underline;text-underline-offset:3px;padding:6px}
+.opts{display:grid;gap:9px;align-content:start}
+.raw{border-top:1px solid var(--rule);margin-top:14px;padding-top:10px}
+.raw summary{cursor:pointer;font-weight:600}
+.meter{height:8px;border-radius:4px;background:#b9c4cd;margin:8px 0 2px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--steel)}
+.raw .btns{flex-wrap:wrap;margin-top:8px}
+.plain{border:1px solid #74828f;background:#fff;border-radius:6px;padding:5px 13px}
+.plain:hover{border-color:var(--steel);color:var(--steel)}
+select{border:1px solid #74828f;border-radius:6px;background:#fff;padding:4px 8px}
+
+/* 縦表示: 記録紙の横に読み取りを置く */
+.stage.v{display:grid;grid-template-columns:480px 1fr;align-items:start}
+.stage.v .paper{max-height:calc(100vh - 230px);min-height:480px;border-right:1px solid var(--rule)}
+.stage.v .under{grid-template-columns:auto minmax(220px,1fr);gap:26px 32px}
+.stage.v .opts{grid-column:1/-1}
+
+/* 保存欄 */
+.save{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 20px;background:#fff;border-bottom:1px solid var(--rule)}
+.save input{border:2px solid var(--steel);border-radius:6px;padding:6px 10px;width:260px;font-size:16px}
+.save .go{background:var(--steel);color:#fff;border:0;border-radius:6px;padding:9px 18px;font-weight:600}
+
+/* 見本の切り替え（アプリには入らない） */
+.mock{position:fixed;inset:auto 0 0;background:#fff;border-top:3px dashed #6d7a86;padding:10px 20px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;z-index:9}
+.mock button{border:1px solid #74828f;background:#fff;border-radius:6px;padding:4px 11px}
+.mock button[aria-pressed=true]{background:var(--ink);color:#fff}
+
+@media(max-width:1000px){.under{grid-template-columns:auto 1fr}.under .opts{grid-column:1/-1;margin-top:20px}}
+@media(max-width:767px){
+  .run{grid-template-columns:1fr}.out{margin-left:0}.under,.stage.v,.stage.v .under{grid-template-columns:1fr}.under>*{margin-bottom:22px}
+  .mock{position:static}
+  body{padding-bottom:0}
+}
+@media(prefers-reduced-motion:reduce){.conn svg{animation:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Time Grapher</h1>
+  <div class="conn" id="conn"><span class="state" role="status"></span><button type="button"></button></div>
+  <div class="out"><button id="saveBtn">保存</button><button class="need">コピー</button><button class="need">印刷</button></div>
+</header>
+<section class="run" id="run">
+  <div role="status"><h2></h2><p></p></div>
+  <div id="counts"></div>
+  <div class="btns"><button class="main"></button><button class="sub">リセット</button></div>
+</section>
+<div class="prog" id="prog" role="progressbar" aria-label="測定の進み具合" aria-valuemin="0" aria-valuemax="3000"><i></i></div>
+<div class="save" id="save" hidden><label for="fn">ファイル名</label><input id="fn" value="20261226_174500"><span>.png</span><button class="go">ダウンロード</button><button class="link" id="cancel">キャンセル</button></div>
+<div class="note err" id="err" hidden><b>機器との接続が切れました。</b><span>ケーブルを確認して、［再接続］を押してください。ここまでのグラフは残っています。</span><button class="plain">再接続</button></div>
+<div class="note err" id="nosup" hidden><b>このブラウザは機器との接続に対応していません。</b><span>PC版のChromeまたはEdgeで開いてください。生データの再生、表示、保存は使えます。</span></div>
+<div class="note warn" id="warn" hidden><details><summary>警告 2件</summary><ul><li>通信エラーがありました。グラフが乱れている可能性があります。（2回）</li></ul></details></div>
+<div class="tools">
+  <input class="title" aria-label="タイトル" placeholder="タイトルを入力（時計の名前など）">
+  <span class="seg">向き<div id="ori"><button aria-pressed="true" data-o="h">横</button><button aria-pressed="false" data-o="v">縦</button></div></span>
+  <span class="seg">倍率<div class="tog"><button aria-pressed="false">50</button><button aria-pressed="false">70</button><button aria-pressed="true">100</button></div></span>
+  <label class="chk"><input type="checkbox" checked>目盛り</label>
+  <label class="chk"><input type="checkbox" checked id="showl">測定線</label>
+  <label class="chk"><input type="checkbox" checked>自動スクロール</label>
+</div>
+<main class="stage" id="stage">
+  <div class="paper" id="paper" tabindex="0" aria-label="グラフ"></div>
+  <div class="under">
+    <div class="dialbox" id="dial"></div>
+    <div><h3>測定線</h3><div id="lines"></div></div>
+    <div class="opts">
+      <label class="chk"><input type="checkbox" checked>測定が終わったら知らせる</label>
+      <label class="chk"><input type="checkbox" checked>次回から自動で接続する</label>
+      <label>印刷位置　<select><option>左または上</option><option selected>中央</option><option>右または下</option></select></label>
+      <details class="raw"><summary>生データ（<span id="size">0 KB</span>）</summary><div class="meter"><i></i></div><span>上限 4 MB</span><div class="btns"><button class="plain">保存</button><button class="plain">消去</button><button class="plain">ファイルを再生</button></div></details>
+    </div>
+  </div>
+</main>
+<nav class="mock" aria-label="見本の切り替え"><b>見本の切り替え</b><span id="mock"></span></nav>
+<script>
+const $=s=>document.querySelector(s);
+const ico={off:'<circle cx="9" cy="9" r="6.5" fill="none" stroke="currentColor" stroke-width="2.5"/>',
+ busy:'<circle cx="9" cy="9" r="6.5" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="26 15"/>',
+ on:'<circle cx="9" cy="9" r="8" fill="#fff"/><path d="M5 9.3l2.8 2.8L13 6.6" fill="none" stroke="#0a7450" stroke-width="2.4"/>',
+ none:'<circle cx="9" cy="9" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M4.5 13.5l9-9" stroke="currentColor" stroke-width="2.2"/>',
+ lost:'<circle cx="9" cy="9" r="8" fill="#fff"/><path d="M6 6l6 6M12 6l-6 6" stroke="#b0143a" stroke-width="2.4"/>'};
+const S={
+ off:{n:'未接続',c:'off',ct:'未接続',cb:'接続',h:'測定を始めましょう',p:'［測定待機］を押すと、接続してから待機します。',b:'測定待機'},
+ busy:{n:'接続中',c:'busy',ct:'接続しています…',cb:'',h:'WT-2000に接続しています',p:'ブラウザの画面でポートを選んでください。',b:'測定待機'},
+ wait:{n:'測定待機中',c:'on',ct:'接続済み',cb:'切断',tone:'wait',h:'WT-2000の<span class="knob"></span>赤ボタンを押してください',p:'データが届くと、測定が始まります。',b:'待機を解除'},
+ live:{n:'測定中',c:'on',ct:'接続済み',cb:'切断',tone:'live',h:'測定しています',p:'3,000打点で自動的に終わります。',b:'測定を終了',beats:1248,time:'4:09'},
+ done:{n:'測定終了',c:'on',ct:'接続済み',cb:'切断',h:'測定が終わりました',p:'No.00/00_00:28:02_+28C3  F=5.0',b:'次の測定を待機',beats:3000,lines:1},
+ err:{n:'切断・警告',c:'lost',ct:'接続が切れました',cb:'接続',h:'切断により中断しました',p:'グラフをなぞると、日差を読み取れます。',b:'測定待機',beats:1248,err:1},
+ bye:{n:'切断中',c:'busy',ct:'切断しています…',cb:'',h:'測定が終わりました',p:'No.00/00_00:28:02_+28C3  F=5.0',b:'次の測定を待機',beats:3000,lines:1,dis:1},
+ none:{n:'非対応',c:'none',ct:'このブラウザは非対応',cb:'',h:'保存した生データを再生できます',p:'下の「生データ」から、ファイルを選んでください。',b:'測定待機',dis:1}};
+let st='done',o='h',sel=0;
+const L=[{b1:100,c1:180,b2:600,c2:130},{b1:1800,c1:351,b2:2900,c2:233}];
+const rate=l=>-120*(l.c2-l.c1)/(l.b2-l.b1), fmt=r=>(r>=0?'+':'−')+Math.abs(r).toFixed(1);
+function paper(){
+  const s=S[st],P=$('#paper');
+  if(!S[st].beats&&st!=='wait'){P.innerHTML='<div class="steps"><h3>測定の手順</h3><ol><li><span>時計をWT-2000にセットします。</span></li><li><span>［測定待機］を押します。初めてのときは、接続するポートを選びます。</span></li><li><span>WT-2000で「タイムグラフ」を選び、<span class="knob"></span>赤ボタンを押します。</span></li></ol></div>';return}
+  const h=o==='h',w=h?3084:448,H=h?496:3076,n=s.beats||0; let x=`<div class="sheet" style="width:${w}px;height:${H}px"><img alt="打点のグラフ" width="${w}" height="${H}" src="graph-${h?'horizontal':'vertical'}.svg">`;
+  if(n<3000)x+=h?`<i style="left:${56+n}px;top:80px;width:${3000-n}px;height:384px"></i><i style="left:8px;top:26px;width:320px;height:22px"></i>`:`<i style="left:32px;top:${48+n}px;width:384px;height:${3000-n}px"></i><i style="left:8px;top:26px;width:320px;height:22px"></i>`;
+  if(s.lines&&$('#showl').checked){x+=`<svg width="${w}" height="${H}">`;L.forEach((l,i)=>{const p=(b,c)=>h?[56+b,80+c]:[416-c,48+b];const[a,b]=p(l.b1,l.c1),[c,d]=p(l.b2,l.c2),mx=Math.min((a+c)/2+8,w-100),my=(b+d)/2-26;
+    x+=`<g stroke="#b0143a"><line x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke-width="${i===sel?3:1.5}"/></g><g fill="#b0143a" stroke="#fff" stroke-width="1.5"><circle cx="${a}" cy="${b}" r="5.5"/><circle cx="${c}" cy="${d}" r="5.5"/></g><rect x="${mx}" y="${my}" width="84" height="20" rx="4" fill="#b0143a"/><text x="${mx+42}" y="${my+15}" fill="#fff" font-size="13" text-anchor="middle">${fmt(rate(l))} 秒/日</text>`});x+='</svg>'}
+  P.innerHTML=x+'</div>';
+}
+function dial(){
+  const has=S[st].lines,r=has?rate(L[sel]):0,pt=(v,R)=>{const a=v*2*Math.PI/180;return[(105+R*Math.sin(a)).toFixed(1),(100-R*Math.cos(a)).toFixed(1)]};let t='';
+  for(let v=-60;v<=60;v+=5){const big=v%20===0,[a,b]=pt(v,92),[c,d]=pt(v,big?78:85);t+=`<line x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke="${v>0?'#b0143a':v<0?'#1c3767':'#17212d'}" stroke-width="${big?2.5:1.2}"/>`;if(big){const[e,f]=pt(v,64);t+=`<text x="${e}" y="${+f+5}" text-anchor="middle" font-size="14" fill="#17212d">${v>0?'+':v<0?'−':''}${Math.abs(v)}</text>`}}
+  $('#dial').innerHTML=`<svg viewBox="0 0 210 200" role="img" aria-label="日差 ${has?fmt(r)+'秒/日':'未測定'}"><circle cx="105" cy="100" r="98" fill="#fff"/><g font-family="DIN Alternate,Bahnschrift,sans-serif">${t}</g>${has?`<g transform="rotate(${r*2} 105 100)"><path d="M105 18l4.5 70-4.5 34-4.5-34z" fill="#1c3767"/></g>`:''}<circle cx="105" cy="100" r="7" fill="#b0143a" stroke="#1c3767" stroke-width="2.5"/><text x="105" y="${has?158:154}" text-anchor="middle" font-size="${has?29:12.5}" fill="#17212d" font-family="DIN Alternate,Bahnschrift,sans-serif">${has?fmt(r):'線を引くと表示'}</text>${has?'<text x="105" y="177" text-anchor="middle" font-size="13" fill="#465463">秒/日</text>':''}</svg>`;
+}
+function draw(){
+  const s=S[st];
+  const c=$('#conn');c.dataset.c=s.c;c.querySelector('.state').innerHTML=`<svg viewBox="0 0 18 18" aria-hidden="true">${ico[s.c]}</svg>${s.ct}`;const cb=c.querySelector('button');cb.textContent=s.cb;cb.hidden=!s.cb;
+  const R=$('#run');R.dataset.tone=s.tone||'';R.querySelector('h2').innerHTML=s.h;R.querySelector('p').textContent=s.p;R.querySelector('.main').textContent=s.b;R.querySelector('.main').disabled=st==='busy'||!!s.dis;
+  const pr=$('#prog');pr.className='prog'+(s.err?' cut':'');pr.setAttribute('aria-valuenow',s.beats||0);pr.firstChild.style.width=(s.beats||0)/30+'%';$('.meter i').style.width=(s.beats||0)/8*393/41943.04+'%';$('#nosup').hidden=st!=='none';
+  $('#counts').innerHTML=s.beats?(s.time?`<div class="count">${s.time}<small>経過</small></div>`:'')+`<div class="count">${s.beats.toLocaleString()}<small>/ 3,000 打点</small></div>`:'';
+  $('#err').hidden=!s.err;$('#warn').hidden=!s.err;$('#save').hidden=true;$('#size').textContent=s.beats?Math.round(s.beats/8*393/1024)+' KB':'0 KB';
+  document.querySelectorAll('.need,#saveBtn').forEach(b=>b.disabled=!s.beats);
+  $('#lines').innerHTML=s.lines?'<ul class="lines">'+L.map((l,i)=>`<li><button class="pick" aria-pressed="${i===sel}" data-i="${i}">${i+1}<b>${fmt(rate(l))}</b>秒/日</button><button class="link" aria-label="測定線${i+1}を削除">削除</button></li>`).join('')+'</ul><button class="link">すべて削除</button>':'<p style="margin:0">グラフの上をドラッグすると線が引けて、日差を読み取れます。</p>';
+  $('#stage').className='stage'+(o==='v'&&(s.beats||st==='wait')?' v':'');
+  document.querySelectorAll('#ori button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.o===o));
+  $('#mock').innerHTML=Object.entries(S).map(([k,v])=>`<button data-s="${k}" aria-pressed="${k===st}">${v.n}</button>`).join(' ');
+  paper();dial();
+}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.s){st=b.dataset.s;draw()}else if(b.dataset.o){o=b.dataset.o;draw()}else if(b.dataset.i){sel=+b.dataset.i;draw()}
+  else if(b.id==='saveBtn'){$('#save').hidden=false;$('#fn').focus();$('#fn').select()}else if(b.id==='cancel'||b.className==='go')$('#save').hidden=true;
+  else if(b.closest('.tog'))b.parentNode.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#save').hidden=true});
+$('#showl').onchange=paper;
+const q=new URLSearchParams(location.search);st=S[q.get('s')]?q.get('s'):st;o=q.get('o')||o;draw();
+</script>
+</body>
+</html>
