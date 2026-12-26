@@ -61,6 +61,11 @@ rateFont =
     ptToMm 6.5
 
 
+symbolFont : Float
+symbolFont =
+    ptToMm 7.5
+
+
 triSize : Float
 triSize =
     2.0
@@ -212,6 +217,7 @@ view title settings measurement lines =
                     axisLabels layout
                         ++ sideTickLabels layout
                         ++ endTickLabels layout
+                        ++ endSymbols layout
 
                 else
                     []
@@ -645,10 +651,6 @@ endTickLabels layout =
     case layout.orientation of
         Vertical ->
             Geometry.endTicks
-                |> List.filter
-                    (\( value, _ ) ->
-                        value == 0 || modBy 2 (abs value) == 0
-                    )
                 |> List.map
                     (\( value, column ) ->
                         let
@@ -667,6 +669,7 @@ endTickLabels layout =
                             , A.textAnchor "middle"
                             , A.dominantBaseline "middle"
                             , HAttr.attribute "data-print-kind" "end"
+                            , HAttr.attribute "data-end-label" "true"
                             ]
                             [ Svg.text (tickLabel value) ]
                     )
@@ -691,9 +694,88 @@ endTickLabels layout =
                             , A.textAnchor "start"
                             , A.dominantBaseline "middle"
                             , HAttr.attribute "data-print-kind" "end"
+                            , HAttr.attribute "data-end-label" "true"
                             ]
                             [ Svg.text (tickLabel value) ]
                     )
+
+
+endSymbols : Layout -> List (Svg.Svg msg)
+endSymbols layout =
+    case layout.orientation of
+        Horizontal ->
+            let
+                x =
+                    layout.plotLeft + layout.plotWidth + endTriSize + labelGap
+
+                topY =
+                    layout.plotTop - (symbolFont / 2 + 0.4)
+
+                bottomY =
+                    layout.plotTop + layout.plotHeight + symbolFont / 2 + 0.4
+            in
+            [ Svg.text_
+                [ A.x (String.fromFloat x)
+                , A.y (String.fromFloat topY)
+                , A.fontSize (String.fromFloat symbolFont)
+                , A.fill redColor
+                , A.fontFamily "sans-serif"
+                , A.textAnchor "start"
+                , A.dominantBaseline "middle"
+                , HAttr.attribute "data-print-kind" "end-symbol"
+                , HAttr.attribute "data-end-symbol" "plus"
+                ]
+                [ Svg.text "＋" ]
+            , Svg.text_
+                [ A.x (String.fromFloat x)
+                , A.y (String.fromFloat bottomY)
+                , A.fontSize (String.fromFloat symbolFont)
+                , A.fill blueColor
+                , A.fontFamily "sans-serif"
+                , A.textAnchor "start"
+                , A.dominantBaseline "middle"
+                , HAttr.attribute "data-print-kind" "end-symbol"
+                , HAttr.attribute "data-end-symbol" "minus"
+                ]
+                [ Svg.text "－" ]
+            ]
+
+        Vertical ->
+            let
+                y =
+                    layout.plotTop + layout.plotHeight + endTriSize + labelGap + endFont / 2
+
+                rightX =
+                    layout.plotLeft + layout.plotWidth + symbolFont / 2 + 0.4
+
+                leftX =
+                    layout.plotLeft - symbolFont / 2 - 0.4
+            in
+            [ Svg.text_
+                [ A.x (String.fromFloat rightX)
+                , A.y (String.fromFloat y)
+                , A.fontSize (String.fromFloat symbolFont)
+                , A.fill redColor
+                , A.fontFamily "sans-serif"
+                , A.textAnchor "middle"
+                , A.dominantBaseline "middle"
+                , HAttr.attribute "data-print-kind" "end-symbol"
+                , HAttr.attribute "data-end-symbol" "plus"
+                ]
+                [ Svg.text "＋" ]
+            , Svg.text_
+                [ A.x (String.fromFloat leftX)
+                , A.y (String.fromFloat y)
+                , A.fontSize (String.fromFloat symbolFont)
+                , A.fill blueColor
+                , A.fontFamily "sans-serif"
+                , A.textAnchor "middle"
+                , A.dominantBaseline "middle"
+                , HAttr.attribute "data-print-kind" "end-symbol"
+                , HAttr.attribute "data-end-symbol" "minus"
+                ]
+                [ Svg.text "－" ]
+            ]
 
 
 tickColor : Int -> String
@@ -710,11 +792,7 @@ tickColor value =
 
 tickLabel : Int -> String
 tickLabel value =
-    if value > 0 then
-        "+" ++ String.fromInt value
-
-    else
-        String.fromInt value
+    String.fromInt (abs value)
 
 
 estimateTextWidth : Float -> String -> Float

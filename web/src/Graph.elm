@@ -210,7 +210,7 @@ tickMarkers o s =
 
 tickLabels : Orientation -> Float -> List (Svg.Svg msg)
 tickLabels o s =
-    axisLabels o s ++ sideTickLabels o s ++ endTickLabels o s
+    axisLabels o s ++ sideTickLabels o s ++ endTickLabels o s ++ endSymbols o s
 
 
 axisLabels : Orientation -> Float -> List (Svg.Svg msg)
@@ -463,11 +463,7 @@ endTickLabels o s =
                         blackColor
 
                 label =
-                    if value > 0 then
-                        "+" ++ String.fromInt value
-
-                    else
-                        String.fromInt value
+                    String.fromInt (abs value)
             in
             case o of
                 Vertical ->
@@ -479,6 +475,7 @@ endTickLabels o s =
                         , A.fontFamily "sans-serif"
                         , A.textAnchor "middle"
                         , A.dominantBaseline "middle"
+                        , HAttr.attribute "data-end-label" "true"
                         ]
                         [ Svg.text label ]
 
@@ -491,10 +488,80 @@ endTickLabels o s =
                         , A.fontFamily "sans-serif"
                         , A.textAnchor "middle"
                         , A.dominantBaseline "middle"
+                        , HAttr.attribute "data-end-label" "true"
                         ]
                         [ Svg.text label ]
         )
         Geometry.endTicks
+
+
+endSymbols : Orientation -> Float -> List (Svg.Svg msg)
+endSymbols o s =
+    let
+        symbolFont =
+            "14"
+
+        offset =
+            9.0
+    in
+    case o of
+        Horizontal ->
+            let
+                x =
+                    56 + 3000 + 14
+            in
+            [ Svg.text_
+                [ A.x (String.fromFloat x)
+                , A.y (String.fromFloat (Geometry.head + Geometry.side - offset))
+                , A.fontSize symbolFont
+                , A.fill redColor
+                , A.fontFamily "sans-serif"
+                , A.textAnchor "middle"
+                , A.dominantBaseline "middle"
+                , HAttr.attribute "data-end-symbol" "plus"
+                ]
+                [ Svg.text "＋" ]
+            , Svg.text_
+                [ A.x (String.fromFloat x)
+                , A.y (String.fromFloat (Geometry.head + Geometry.side + 384 * s + offset))
+                , A.fontSize symbolFont
+                , A.fill blueColor
+                , A.fontFamily "sans-serif"
+                , A.textAnchor "middle"
+                , A.dominantBaseline "middle"
+                , HAttr.attribute "data-end-symbol" "minus"
+                ]
+                [ Svg.text "－" ]
+            ]
+
+        Vertical ->
+            let
+                y =
+                    Geometry.head + 3000 + 14
+            in
+            [ Svg.text_
+                [ A.x (String.fromFloat (Geometry.side + 384 * s + offset))
+                , A.y (String.fromFloat y)
+                , A.fontSize symbolFont
+                , A.fill redColor
+                , A.fontFamily "sans-serif"
+                , A.textAnchor "middle"
+                , A.dominantBaseline "middle"
+                , HAttr.attribute "data-end-symbol" "plus"
+                ]
+                [ Svg.text "＋" ]
+            , Svg.text_
+                [ A.x (String.fromFloat (Geometry.side - offset))
+                , A.y (String.fromFloat y)
+                , A.fontSize symbolFont
+                , A.fill blueColor
+                , A.fontFamily "sans-serif"
+                , A.textAnchor "middle"
+                , A.dominantBaseline "middle"
+                , HAttr.attribute "data-end-symbol" "minus"
+                ]
+                [ Svg.text "－" ]
+            ]
 
 
 pointsLayer : Orientation -> Float -> Measurement -> Svg.Svg msg

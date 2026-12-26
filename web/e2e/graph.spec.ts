@@ -661,7 +661,7 @@ test('印刷用SVGの文字サイズが基準以上で、側面の三角が画�
   }
 });
 
-test('縦表示は＋が右・−が左で、終端目盛りは左から−7…0…+7の順', async ({ page }) => {
+test('縦表示は＋が右・−が左で、終端目盛りは左から7…0…7の順', async ({ page }) => {
   await openApp(page);
   await replay(page, fixture('rate_plus20.bin'));
   await expect
@@ -683,15 +683,19 @@ test('縦表示は＋が右・−が左で、終端目盛りは左から−7…0
       const r = el.getBoundingClientRect();
       return r.left + r.width / 2;
     };
+    const endLabels = Array.from(svg.querySelectorAll('[data-end-label="true"]'))
+      .map((t) => {
+        const r = t.getBoundingClientRect();
+        return { text: (t.textContent ?? '').trim(), x: r.left + r.width / 2 };
+      })
+      .sort((a, b) => a.x - b.x);
     return {
       centerX,
       plus20: centerOf('+20'),
       minus20: centerOf('-20'),
       axisPlus: centerOf('＋'),
       axisMinus: centerOf('－'),
-      endMinus7: centerOf('-7'),
-      end0: centerOf('0'),
-      endPlus7: centerOf('+7'),
+      endTexts: endLabels.map((l) => l.text),
     };
   });
   expect(positions.plus20).not.toBeNull();
@@ -700,13 +704,8 @@ test('縦表示は＋が右・−が左で、終端目盛りは左から−7…0
   expect(positions.minus20!).toBeLessThan(positions.centerX);
   expect(positions.axisPlus!).toBeGreaterThan(positions.centerX);
   expect(positions.axisMinus!).toBeLessThan(positions.centerX);
-  expect(positions.endMinus7).not.toBeNull();
-  expect(positions.end0).not.toBeNull();
-  expect(positions.endPlus7).not.toBeNull();
-  expect(positions.endMinus7!).toBeLessThan(positions.end0!);
-  expect(positions.end0!).toBeLessThan(positions.endPlus7!);
+  expect(positions.endTexts).toEqual(['7', '6', '5', '4', '3', '2', '1', '0', '1', '2', '3', '4', '5', '6', '7']);
 });
-
 
 test('終端の目盛りは15本の棒線で、位置・色・太さ・非重複が正しい', async ({ page }) => {
   await openApp(page);
@@ -902,5 +901,292 @@ test('終端の目盛りは15本の棒線で、位置・色・太さ・非重複
       }
     }
     await page.emulateMedia({ media: 'screen' });
+  }
+});
+
+
+test('終端の数字は符号なしで、側面の終端に＋−記号が1つずつあり、目盛りオフで数字と記号だけ消える', async ({ page }) => {
+  await openApp(page);
+  await replay(page, fixture('rate_plus20.bin'));
+  await expect
+    .poll(async () => (await page.locator('#graph').textContent()) ?? '')
+    .toContain('F=6.0');
+
+  const transformFor = (orientation: 'horizontal' | 'vertical', scale: number) =>
+    orientation === 'horizontal'
+      ? `matrix(0 ${scale} 1 0 56 80)`
+      : `matrix(${-scale} 0 0 1 ${32 + 384 * scale} 48)`;
+
+  const digitSequence = ['7', '6', '5', '4', '3', '2', '1', '0', '1', '2', '3', '4', '5', '6', '7'];
+  const red = '#c00000';
+  const blue = '#0000b3';
+  const black = '#000000';
+  const fillsFor = (orientation: 'horizontal' | 'vertical') =>
+    orientation === 'horizontal'
+      ? [...Array(7).fill(red), black, ...Array(7).fill(blue)]
+      : [...Array(7).fill(blue), black, ...Array(7).fill(red)];
+
+  for (const orientation of ['horizontal', 'vertical'] as const) {
+    for (const scale of [1, 0.7, 0.5]) {
+      await page
+        .getByLabel(orientation === 'horizontal' ? '横' : '縦', { exact: true })
+        .check();
+      await page.getByLabel(scale === 1 ? '100' : scale === 0.7 ? '70' : '50', { exact: true }).check();
+      await expect
+        .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+        .toBe(transformFor(orientation, scale));
+
+      const info = await page.evaluate(
+        ({ orientation }) => {
+          const svg = document.getElementById('graph') as unknown as SVGSVGElement;
+          const labels = Array.from(svg.querySelectorAll('[data-end-label="true"]'));
+          const symbols = Array.from(svg.querySelectorAll('[data-end-symbol]'));
+          const sortedLabels = labels
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              return {
+                text: (el.textContent ?? '').trim(),
+                fill: el.getAttribute('fill'),
+                cx: r.left + r.width / 2,
+                cy: r.top + r.height / 2,
+                rectLeft: r.left,
+                rectRight: r.right,
+                rectTop: r.top,
+                rectBottom: r.bottom,
+              };
+            })
+            .sort((a, b) => (orientation === 'horizontal' ? a.cy - b.cy : a.cx - b.cx));
+          const parsedSymbols = symbols.map((el) => {
+            const r = el.getBoundingClientRect();
+            return {
+              kind: el.getAttribute('data-end-symbol'),
+              text: (el.textContent ?? '').trim(),
+              fill: el.getAttribute('fill'),
+              cx: r.left + r.width / 2,
+              cy: r.top + r.height / 2,
+              fontSize: Number(el.getAttribute('font-size')),
+            };
+          });
+          let minBarLabelGap: number | null = null;
+          if (orientation === 'horizontal') {
+            const bars = Array.from(svg.querySelectorAll('line[data-end-tick="true"]'));
+            const gaps = bars
+              .map((bar) => {
+                const br = bar.getBoundingClientRect();
+                const barCy = (br.top + br.bottom) / 2;
+                let best: number | null = null;
+                for (const l of sortedLabels) {
+                  if (Math.abs(l.cy - barCy) < 1.5) {
+                    const gap = l.rectLeft - br.right;
+                    if (best === null || gap < best) best = gap;
+                  }
+                }
+                return best;
+              })
+              .filter((v): v is number => v !== null);
+            minBarLabelGap = gaps.length > 0 ? Math.min(...gaps) : null;
+          }
+          const svgRect = svg.getBoundingClientRect();
+          const clipped = [...labels, ...symbols]
+            .filter((el) => {
+              const r = el.getBoundingClientRect();
+              return (
+                r.left < svgRect.left - 0.5 ||
+                r.right > svgRect.right + 0.5 ||
+                r.top < svgRect.top - 0.5 ||
+                r.bottom > svgRect.bottom + 0.5
+              );
+            })
+            .map((el) => (el.textContent ?? '').trim());
+          return {
+            labelCount: labels.length,
+            labelTexts: sortedLabels.map((l) => l.text),
+            labelFills: sortedLabels.map((l) => l.fill),
+            labels: sortedLabels,
+            symbols: parsedSymbols,
+            endFontSize: labels.length > 0 ? Number(labels[0].getAttribute('font-size')) : 0,
+            minBarLabelGap,
+            clipped,
+          };
+        },
+        { orientation },
+      );
+
+      expect(info.labelCount, `${orientation} ${scale}`).toBe(15);
+      expect(info.labelTexts, `${orientation} ${scale}`).toEqual(digitSequence);
+      expect(info.labelFills, `${orientation} ${scale}`).toEqual(fillsFor(orientation));
+      expect(info.clipped, `${orientation} ${scale}`).toEqual([]);
+      expect(info.symbols, `${orientation} ${scale}`).toHaveLength(2);
+      const plus = info.symbols.find((s) => s.kind === 'plus')!;
+      const minus = info.symbols.find((s) => s.kind === 'minus')!;
+      expect(plus, `${orientation} ${scale} plus`).toBeTruthy();
+      expect(minus, `${orientation} ${scale} minus`).toBeTruthy();
+      expect(plus.text).toBe('＋');
+      expect(minus.text).toBe('－');
+      expect(plus.fill).toBe(red);
+      expect(minus.fill).toBe(blue);
+      expect(plus.fontSize).toBeGreaterThan(info.endFontSize);
+      expect(minus.fontSize).toBeGreaterThan(info.endFontSize);
+
+      const first = info.labels[0];
+      const last = info.labels[info.labels.length - 1];
+      if (orientation === 'horizontal') {
+        expect(plus.cy, `${orientation} ${scale} plus outside top 7`).toBeLessThan(first.rectTop);
+        expect(minus.cy, `${orientation} ${scale} minus outside bottom 7`).toBeGreaterThan(
+          last.rectBottom,
+        );
+        expect(Math.abs(plus.cx - first.cx), `${orientation} ${scale} plus column`).toBeLessThanOrEqual(2);
+        expect(Math.abs(minus.cx - last.cx), `${orientation} ${scale} minus column`).toBeLessThanOrEqual(2);
+        expect(info.minBarLabelGap, `${orientation} ${scale} bar-label gap`).not.toBeNull();
+        expect(info.minBarLabelGap!).toBeGreaterThanOrEqual(3);
+      } else {
+        expect(plus.cx, `${orientation} ${scale} plus outside right 7`).toBeGreaterThan(last.rectRight);
+        expect(minus.cx, `${orientation} ${scale} minus outside left 7`).toBeLessThan(first.rectLeft);
+        expect(Math.abs(plus.cy - last.cy), `${orientation} ${scale} plus row`).toBeLessThanOrEqual(2);
+        expect(Math.abs(minus.cy - first.cy), `${orientation} ${scale} minus row`).toBeLessThanOrEqual(2);
+      }
+
+      const overlaps = await measureOverlaps(page, '#graph', false);
+      expect(overlaps.missing, `${orientation} ${scale}`).toBeFalsy();
+      expect(overlaps.overlaps, `${orientation} ${scale}`).toEqual([]);
+      expect(overlaps.clipped, `${orientation} ${scale}`).toEqual([]);
+    }
+  }
+
+  // 印刷用SVG
+  for (const orientation of ['horizontal', 'vertical'] as const) {
+    await page.emulateMedia({ media: 'screen' });
+    await page
+      .getByLabel(orientation === 'horizontal' ? '横' : '縦', { exact: true })
+      .check();
+    await page.getByLabel('100', { exact: true }).check();
+    await expect
+      .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+      .toBe(transformFor(orientation, 1));
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('#print-graph')).toBeVisible();
+
+    const printInfo = await page.evaluate((o) => {
+      const svg = document.getElementById('print-graph') as unknown as SVGSVGElement;
+      const labels = Array.from(svg.querySelectorAll('[data-end-label="true"]'));
+      const symbols = Array.from(svg.querySelectorAll('[data-end-symbol]'));
+      const sortedLabels = labels
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            text: (el.textContent ?? '').trim(),
+            fill: el.getAttribute('fill'),
+            cx: r.left + r.width / 2,
+            cy: r.top + r.height / 2,
+            rectLeft: r.left,
+            rectRight: r.right,
+            rectTop: r.top,
+            rectBottom: r.bottom,
+            fontSize: Number(el.getAttribute('font-size')),
+          };
+        })
+        .sort((a, b) => (o === 'horizontal' ? a.cy - b.cy : a.cx - b.cx));
+      const parsedSymbols = symbols.map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          kind: el.getAttribute('data-end-symbol'),
+          text: (el.textContent ?? '').trim(),
+          fill: el.getAttribute('fill'),
+          cx: r.left + r.width / 2,
+          cy: r.top + r.height / 2,
+          fontSize: Number(el.getAttribute('font-size')),
+        };
+      });
+      const svgRect = svg.getBoundingClientRect();
+      const clipped = [...labels, ...symbols]
+        .filter((el) => {
+          const r = el.getBoundingClientRect();
+          return (
+            r.left < svgRect.left - 0.5 ||
+            r.right > svgRect.right + 0.5 ||
+            r.top < svgRect.top - 0.5 ||
+            r.bottom > svgRect.bottom + 0.5
+          );
+        })
+        .map((el) => (el.textContent ?? '').trim());
+      return {
+        labelCount: labels.length,
+        labelTexts: sortedLabels.map((l) => l.text),
+        labelFills: sortedLabels.map((l) => l.fill),
+        labels: sortedLabels,
+        symbols: parsedSymbols,
+        clipped,
+      };
+    }, orientation);
+
+    expect(printInfo.labelCount, `${orientation} print`).toBe(15);
+    expect(printInfo.labelTexts, `${orientation} print`).toEqual(digitSequence);
+    expect(printInfo.labelFills, `${orientation} print`).toEqual(fillsFor(orientation));
+    expect(printInfo.clipped, `${orientation} print`).toEqual([]);
+    expect(printInfo.symbols, `${orientation} print`).toHaveLength(2);
+    const plus = printInfo.symbols.find((s) => s.kind === 'plus')!;
+    const minus = printInfo.symbols.find((s) => s.kind === 'minus')!;
+    expect(plus.text).toBe('＋');
+    expect(minus.text).toBe('－');
+    expect(plus.fill).toBe(red);
+    expect(minus.fill).toBe(blue);
+    expect(plus.fontSize).toBeGreaterThan(printInfo.labels[0].fontSize);
+    expect(minus.fontSize).toBeGreaterThan(printInfo.labels[0].fontSize);
+    const first = printInfo.labels[0];
+    const last = printInfo.labels[printInfo.labels.length - 1];
+    if (orientation === 'horizontal') {
+      expect(plus.cy).toBeLessThan(first.rectTop);
+      expect(minus.cy).toBeGreaterThan(last.rectBottom);
+      expect(Math.abs(plus.cx - first.cx)).toBeLessThanOrEqual(3);
+      expect(Math.abs(minus.cx - last.cx)).toBeLessThanOrEqual(3);
+    } else {
+      expect(plus.cx).toBeGreaterThan(last.rectRight);
+      expect(minus.cx).toBeLessThan(first.rectLeft);
+      expect(Math.abs(plus.cy - last.cy)).toBeLessThanOrEqual(2);
+      expect(Math.abs(minus.cy - first.cy)).toBeLessThanOrEqual(2);
+    }
+    const printOverlaps = await measureOverlaps(page, '#print-graph', false);
+    expect(printOverlaps.overlaps, `${orientation} print`).toEqual([]);
+    expect(printOverlaps.clipped, `${orientation} print`).toEqual([]);
+    await page.emulateMedia({ media: 'screen' });
+  }
+
+  // 「目盛り」オフ: 数字と記号は消え、棒線と側面の三角は残る
+  for (const orientation of ['horizontal', 'vertical'] as const) {
+    await page
+      .getByLabel(orientation === 'horizontal' ? '横' : '縦', { exact: true })
+      .check();
+    await page.getByLabel('目盛り', { exact: true }).uncheck();
+    await expect(page.getByLabel('目盛り', { exact: true })).not.toBeChecked();
+    await expect
+      .poll(async () => page.locator('#graph [data-end-label="true"]').count())
+      .toBe(0);
+    await page.emulateMedia({ media: 'screen' });
+    const screenHidden = await page.evaluate(() => {
+      const svg = document.getElementById('graph') as unknown as SVGSVGElement;
+      return {
+        labels: svg.querySelectorAll('[data-end-label="true"]').length,
+        symbols: svg.querySelectorAll('[data-end-symbol]').length,
+        bars: svg.querySelectorAll('line[data-end-tick="true"]').length,
+        polygons: svg.querySelectorAll('polygon').length,
+      };
+    });
+    expect(screenHidden).toEqual({ labels: 0, symbols: 0, bars: 15, polygons: 42 });
+    await page.emulateMedia({ media: 'print' });
+    await expect
+      .poll(async () => page.locator('#print-graph [data-end-label="true"]').count())
+      .toBe(0);
+    const printHidden = await page.evaluate(() => {
+      const svg = document.getElementById('print-graph') as unknown as SVGSVGElement;
+      return {
+        labels: svg.querySelectorAll('[data-end-label="true"]').length,
+        symbols: svg.querySelectorAll('[data-end-symbol]').length,
+        bars: svg.querySelectorAll('line[data-end-tick="true"]').length,
+        polygons: svg.querySelectorAll('polygon').length,
+      };
+    });
+    expect(printHidden).toEqual({ labels: 0, symbols: 0, bars: 15, polygons: 42 });
+    await page.emulateMedia({ media: 'screen' });
+    await page.getByLabel('目盛り', { exact: true }).check();
   }
 });
