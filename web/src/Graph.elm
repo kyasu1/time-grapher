@@ -2,6 +2,7 @@ module Graph exposing (view, exportView, pointTransform, errorText)
 
 import Array
 import Geometry
+import GridPreview
 import Html
 import Html.Attributes as HAttr
 import Json.Decode
@@ -107,7 +108,7 @@ view title settings m lines selectedId preview =
             Geometry.graphHeight o s
 
         content =
-            commonContent o s settings.showTicks w h title m
+            commonContentWithPreview o s settings.showTicks w h title m (gridPreviewLayer o s m)
                 ++ (if settings.showRateLines then
                         List.map (\line -> rateLineInteractive o s (Just line.id == selectedId) line) lines
                             ++ (case preview of
@@ -171,6 +172,11 @@ exportView title settings m lines =
 
 commonContent : Orientation -> Float -> Bool -> Float -> Float -> String -> Measurement -> List (Svg.Svg msg)
 commonContent o s showLabels w h title m =
+    commonContentWithPreview o s showLabels w h title m []
+
+
+commonContentWithPreview : Orientation -> Float -> Bool -> Float -> Float -> String -> Measurement -> List (Svg.Svg msg) -> List (Svg.Svg msg)
+commonContentWithPreview o s showLabels w h title m preview =
     [ Svg.rect
         [ A.x "0"
         , A.y "0"
@@ -200,7 +206,55 @@ commonContent o s showLabels w h title m =
     ]
         ++ tickMarkers o s
         ++ (if showLabels then tickLabels o s else [])
+        ++ preview
         ++ [ pointsLayer o s m ]
+
+
+gridPreviewLayer : Orientation -> Float -> Measurement -> List (Svg.Svg Msg)
+gridPreviewLayer o s m =
+    case GridPreview.previewParts m of
+        Nothing ->
+            []
+
+        Just parts ->
+            let
+                previewPath kind path =
+                    if String.isEmpty path then
+                        []
+
+                    else
+                        [ Svg.path
+                            [ A.d (Geometry.widenRowPath (1 / s) 1.0 path)
+                            , A.fill previewColor
+                            , A.stroke "none"
+                            , HAttr.attribute "data-grid-kind" kind
+                            ]
+                            []
+                        ]
+
+                paths =
+                    previewPath "frame-left" parts.frameLeft
+                        ++ previewPath "frame-right" parts.frameRight
+                        ++ previewPath "center" parts.center
+                        ++ previewPath "separator" parts.separators
+            in
+            if List.isEmpty paths then
+                []
+
+            else
+                [ Svg.g
+                    [ A.transform (pointTransform o s)
+                    , A.shapeRendering "crispEdges"
+                    , HAttr.attribute "data-grid-preview" "true"
+                    , HAttr.attribute "aria-hidden" "true"
+                    ]
+                    paths
+                ]
+
+
+previewColor : String
+previewColor =
+    "#b4bfc9"
 
 
 tickMarkers : Orientation -> Float -> List (Svg.Svg msg)

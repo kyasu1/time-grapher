@@ -253,6 +253,166 @@ async function rateLineWidths(page: Page, selector: string): Promise<string[]> {
   );
 }
 
+function readCaptureRows(path: string): number[][] {
+  const buf = readFileSync(path);
+  const rows: number[][] = [];
+  for (let i = 0; i < buf.length - 4; i++) {
+    if (
+      buf[i] === 0x1d &&
+      buf[i + 1] === 0x2a &&
+      buf[i + 2] === 0x30 &&
+      buf[i + 3] === 0x01
+    ) {
+      const end = i + 391;
+      if (
+        end <= buf.length &&
+        buf[end - 3] === 0x1d &&
+        buf[end - 2] === 0x2f &&
+        buf[end - 1] === 0x00
+      ) {
+        rows.push(Array.from(buf.subarray(i, end)));
+        i = end - 1;
+      }
+    }
+  }
+  return rows;
+}
+
+async function sendRows(
+  page: Page,
+  rows: number[][],
+  from: number,
+  to: number,
+): Promise<void> {
+  const bytes: number[] = [];
+  for (let i = from; i < to; i++) {
+    if (bytes.length > 0) bytes.push(0x1b, 0x40);
+    for (const byte of rows[i]) bytes.push(byte);
+  }
+  await fakeSerial(page, 'sendBytes', bytes);
+}
+
+async function connectAndArm(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続済み');
+  await page.getByRole('button', { name: '測定待機', exact: true }).click();
+  await expect
+    .poll(async () => (await runInfo(page)).heading)
+    .toBe('WT-2000の赤ボタンを押してください');
+}
+
+function gridRowBytes(separator: boolean): number[] {
+  const data = new Array<number>(384).fill(0);
+  for (const bit of [0x80, 0x20, 0x08, 0x02]) {
+    data[0] |= bit;
+    data[383] |= bit;
+  }
+  for (const bit of [0x80, 0x08]) data[192] |= bit;
+  if (separator) {
+    for (let col = 12; col <= 372; col += 4) data[col] |= 0x01;
+  }
+  return [0x1d, 0x2a, 0x30, 0x01, ...data, 0x1d, 0x2f, 0x00];
+}
+
+async function previewSummary(page: Page) {
+  return await page.evaluate(() => {
+    const group = document.querySelector('#graph [data-grid-preview="true"]');
+    const paths = group ? Array.from(group.querySelectorAll('path')) : [];
+    const kinds: string[] = [];
+    const separatorRows = new Set<number>();
+    const columns = new Set<number>();
+    const columnsByKind: Record<string, Set<number>> = {};
+    let dots = 0;
+    let minBeat: number | null = null;
+    let maxBeat: number | null = null;
+    for (const path of paths) {
+      const kind = path.getAttribute('data-grid-kind') ?? '';
+      kinds.push(kind);
+      const d = path.getAttribute('d') ?? '';
+      for (const match of d.matchAll(/M(-?[\d.]+) (-?[\d.]+)h([\d.]+)v([\d.]+)h-[\d.]+z/g)) {
+        const x = Number(match[1]);
+        const y = Number(match[2]);
+        dots += 1;
+        minBeat = minBeat === null ? y : Math.min(minBeat, y);
+        maxBeat = maxBeat === null ? y : Math.max(maxBeat, y);
+        columns.add(x);
+        if (!columnsByKind[kind]) columnsByKind[kind] = new Set();
+        columnsByKind[kind].add(x);
+        if (kind === 'separator' && (y - 7) % 8 === 0) separatorRows.add((y - 7) / 8);
+      }
+    }
+    const columnsByKindSorted: Record<string, number[]> = {};
+    for (const [kind, set] of Object.entries(columnsByKind)) {
+      columnsByKindSorted[kind] = Array.from(set).sort((a, b) => a - b);
+    }
+    return {
+      exists: !!group,
+      ariaHidden: group?.getAttribute('aria-hidden') ?? null,
+      transform: group?.getAttribute('transform') ?? null,
+      kinds,
+      pathCount: paths.length,
+      dots,
+      minBeat,
+      maxBeat,
+      separatorRows: Array.from(separatorRows).sort((a, b) => a - b),
+      columns: Array.from(columns).sort((a, b) => a - b),
+      columnsByKind: columnsByKindSorted,
+    };
+  });
+}
+
+async function previewRectsInRange(
+  page: Page,
+  minBeat: number,
+  maxBeat: number,
+): Promise<string[]> {
+  return await page.evaluate(
+    ({ minBeat, maxBeat }) => {
+      const group = document.querySelector('#graph [data-grid-preview="true"]');
+      const paths = group ? Array.from(group.querySelectorAll('path')) : [];
+      const rects: string[] = [];
+      for (const path of paths) {
+        const d = path.getAttribute('d') ?? '';
+        for (const match of d.matchAll(/M(-?[\d.]+) (-?[\d.]+)h([\d.]+)v([\d.]+)h-[\d.]+z/g)) {
+          const y = Number(match[2]);
+          if (y >= minBeat && y <= maxBeat) {
+            rects.push(`${Number(match[1])},${y},${Number(match[3])},${Number(match[4])}`);
+          }
+        }
+      }
+      return rects.sort();
+    },
+    { minBeat, maxBeat },
+  );
+}
+
+async function receivedRowRectsInRange(
+  page: Page,
+  rowIndex: number,
+  minBeat: number,
+  maxBeat: number,
+): Promise<string[] | null> {
+  return await page.evaluate(
+    ({ rowIndex, minBeat, maxBeat }) => {
+      const rowPaths = Array.from(
+        document.querySelectorAll('#graph > g[transform] > g > path'),
+      );
+      const path = rowPaths[rowIndex];
+      if (!path) return null;
+      const d = path.getAttribute('d') ?? '';
+      const rects: string[] = [];
+      for (const match of d.matchAll(/M(-?[\d.]+) (-?[\d.]+)h([\d.]+)v([\d.]+)h-[\d.]+z/g)) {
+        const y = Number(match[2]);
+        if (y >= minBeat && y <= maxBeat) {
+          rects.push(`${Number(match[1])},${y},${Number(match[3])},${Number(match[4])}`);
+        }
+      }
+      return rects.sort();
+    },
+    { rowIndex, minBeat, maxBeat },
+  );
+}
+
 test('再生でグラフが描かれ、条件と打点数が表示される', async ({ page }) => {
   await openApp(page);
   await replay(page, fixture('rate_plus20.bin'));
@@ -2036,3 +2196,216 @@ test('縦表示・倍率50%でも測定線のドラッグ位置が正しい', as
   const dial = await dialInfo(page);
   expect(dial!.value).toBe('+20.0');
 });
+
+test('罫線の下書き: 待機中は枠線と中心線の3本だけが3000打点まで出る', async ({ page }) => {
+  await installFakeSerial(page);
+  await openApp(page);
+  await connectAndArm(page);
+  const summary = await previewSummary(page);
+  expect(summary.exists).toBe(true);
+  expect(summary.ariaHidden).toBe('true');
+  expect([...summary.kinds].sort()).toEqual(['center', 'frame-left', 'frame-right']);
+  expect(summary.pathCount).toBe(3);
+  expect(summary.dots).toBe(3750);
+  expect(summary.minBeat).toBe(0);
+  expect(summary.maxBeat).toBe(2998);
+  expect(summary.columnsByKind['frame-left']).toEqual([0]);
+  expect(summary.columnsByKind['frame-right']).toEqual([383]);
+  expect(summary.columnsByKind['center']).toEqual([192]);
+  expect(summary.separatorRows).toEqual([]);
+});
+
+test('02-early-stopの13行目を受信すると区切り線が13行ごとに出る', async ({ page }) => {
+  const rows = readCaptureRows(capture('02-early-stop.bin'));
+  expect(rows.length).toBe(42);
+  await installFakeSerial(page);
+  await openApp(page);
+  await connectAndArm(page);
+
+  await sendRows(page, rows, 0, 12);
+  await expect(page.locator('#point-count')).toHaveText('96 / 3,000 打点');
+  expect((await previewSummary(page)).separatorRows).toEqual([]);
+
+  await sendRows(page, rows, 12, 13);
+  await expect(page.locator('#point-count')).toHaveText('104 / 3,000 打点');
+  const summary = await previewSummary(page);
+  expect(summary.separatorRows).toEqual(
+    Array.from({ length: 27 }, (_, i) => 25 + i * 13),
+  );
+  expect(summary.columnsByKind['separator']).toEqual(
+    Array.from({ length: 91 }, (_, i) => 12 + i * 4),
+  );
+});
+
+test('04-auto-stopは先頭行欠けで区切り線の間隔が12行から13行に直る', async ({ page }) => {
+  const rows = readCaptureRows(capture('04-auto-stop.bin'));
+  expect(rows.length).toBe(374);
+  await installFakeSerial(page);
+  await openApp(page);
+  await connectAndArm(page);
+
+  await sendRows(page, rows, 0, 12);
+  await expect(page.locator('#point-count')).toHaveText('96 / 3,000 打点');
+  let summary = await previewSummary(page);
+  expect(summary.separatorRows).toEqual(
+    Array.from({ length: 30 }, (_, i) => 23 + i * 12),
+  );
+
+  await sendRows(page, rows, 12, 25);
+  await expect(page.locator('#point-count')).toHaveText('200 / 3,000 打点');
+  summary = await previewSummary(page);
+  expect(summary.separatorRows).toEqual(
+    Array.from({ length: 26 }, (_, i) => 37 + i * 13),
+  );
+  expect(summary.separatorRows).not.toContain(35);
+});
+
+test('13行以外の20行間隔でも受信した区切り線から間隔が決まる', async ({ page }) => {
+  await installFakeSerial(page);
+  await openApp(page);
+  await connectAndArm(page);
+  const normal = gridRowBytes(false);
+  const separator = gridRowBytes(true);
+
+  const firstRows = Array.from({ length: 19 }, () => normal);
+  firstRows.push(separator);
+  await sendRows(page, firstRows, 0, 20);
+  await expect(page.locator('#point-count')).toHaveText('160 / 3,000 打点');
+  let summary = await previewSummary(page);
+  expect(summary.separatorRows).toEqual(
+    Array.from({ length: 17 }, (_, i) => 39 + i * 20),
+  );
+
+  const nextRows = Array.from({ length: 19 }, () => normal);
+  nextRows.push(separator);
+  await sendRows(page, nextRows, 0, 20);
+  await expect(page.locator('#point-count')).toHaveText('320 / 3,000 打点');
+  summary = await previewSummary(page);
+  expect(summary.separatorRows[0]).toBe(59);
+  expect(summary.separatorRows).not.toContain(39);
+});
+
+test('下書きは受信済み範囲・終了後・リセット後・前のグラフを見せる待機中に出ない', async ({ page }) => {
+  await installFakeSerial(page);
+  await openApp(page);
+  await connectAndArm(page);
+  expect((await previewSummary(page)).exists).toBe(true);
+
+  const row = gridRowBytes(false);
+  await sendRows(page, [row], 0, 1);
+  await expect(page.locator('#point-count')).toHaveText('8 / 3,000 打点');
+  let summary = await previewSummary(page);
+  expect(summary.exists).toBe(true);
+  expect(summary.minBeat).toBe(8);
+
+  await sendRows(page, [row, row, row], 0, 3);
+  await expect(page.locator('#point-count')).toHaveText('32 / 3,000 打点');
+  summary = await previewSummary(page);
+  expect(summary.minBeat).toBe(32);
+
+  await fakeSerial(page, 'sendBytes', [0x1d, 0x2f, 0x00, 0x1b, 0x40, 0x41, 0x00, 0x0a]);
+  await expect
+    .poll(async () => (await runInfo(page)).heading)
+    .toBe('途中で終了しました');
+  summary = await previewSummary(page);
+  expect(summary.exists).toBe(false);
+
+  await page.getByRole('button', { name: '次の測定を待機', exact: true }).click();
+  await expect
+    .poll(async () => (await runInfo(page)).heading)
+    .toBe('WT-2000の赤ボタンを押してください');
+  expect((await previewSummary(page)).exists).toBe(false);
+
+  await page.getByRole('button', { name: 'リセット', exact: true }).click();
+  expect((await previewSummary(page)).exists).toBe(false);
+});
+
+test('下書きは書き出し・印刷に含まれず、縦横×倍率で実際の罫線と位置が一致する', async ({ page }) => {
+  await installFakeSerial(page);
+  await openApp(page);
+  const idleHtml = await page.evaluate(() => ({
+    exportGraph: document.getElementById('export-graph')?.outerHTML ?? '',
+    printGraph: document.getElementById('print-graph')?.outerHTML ?? '',
+  }));
+  await connectAndArm(page);
+  const armedHtml = await page.evaluate(() => ({
+    exportGraph: document.getElementById('export-graph')?.outerHTML ?? '',
+    printGraph: document.getElementById('print-graph')?.outerHTML ?? '',
+  }));
+  expect(armedHtml.exportGraph).toBe(idleHtml.exportGraph);
+  expect(armedHtml.printGraph).toBe(idleHtml.printGraph);
+  expect(armedHtml.exportGraph).not.toContain('data-grid-preview');
+  expect(armedHtml.printGraph).not.toContain('data-grid-preview');
+
+  const normal = gridRowBytes(false);
+  const separator = gridRowBytes(true);
+  const orientations = ['horizontal', 'vertical'] as const;
+  const scales = ['100', '70', '50'] as const;
+  for (const orientation of orientations) {
+    for (const scale of scales) {
+      await page.getByRole('button', { name: 'リセット', exact: true }).click();
+      await expect
+        .poll(async () => (await runInfo(page)).heading)
+        .toBe('測定を始めましょう');
+      await page
+        .getByLabel(orientation === 'horizontal' ? '横' : '縦', { exact: true })
+        .check();
+      await page.getByLabel(scale, { exact: true }).check();
+      await page.getByRole('button', { name: '測定待機', exact: true }).click();
+      await expect
+        .poll(async () => (await runInfo(page)).heading)
+        .toBe('WT-2000の赤ボタンを押してください');
+
+      const rows: number[][] = [];
+      for (let i = 0; i < 25; i++) rows.push(i === 12 ? separator : normal);
+      await sendRows(page, rows, 0, 25);
+      await expect(page.locator('#point-count')).toHaveText('200 / 3,000 打点');
+
+      const preview = await previewSummary(page);
+      expect(preview.exists, `${orientation} ${scale}`).toBe(true);
+      expect(preview.separatorRows[0], `${orientation} ${scale}`).toBe(25);
+      const pointsTransform = await page.evaluate(
+        () =>
+          document
+            .querySelector('#graph > g[transform]:not([data-grid-preview])')
+            ?.getAttribute('transform') ?? null,
+      );
+      expect(preview.transform, `${orientation} ${scale}`).toBe(pointsTransform);
+      const previewRects = await previewRectsInRange(page, 200, 207);
+
+      await sendRows(page, [separator], 0, 1);
+      await expect(page.locator('#point-count')).toHaveText('208 / 3,000 打点');
+      const rowRects = await receivedRowRectsInRange(page, 25, 200, 207);
+      expect(rowRects, `${orientation} ${scale}`).not.toBeNull();
+      expect(rowRects, `${orientation} ${scale}`).toEqual(previewRects);
+    }
+  }
+});
+
+test('375行の測定でも下書きは少数のpathにまとまり、描画が重くならない', async ({ page }) => {
+  await openApp(page);
+  const started = Date.now();
+  await page.locator('input[type="file"]').setInputFiles(fixture('full375.bin'));
+  await expect(page.locator('#graph')).toBeVisible();
+  const parsePoints = (text: string | null) => {
+    const first = (text ?? '').split(' ')[0].replace(/,/g, '');
+    return Number(first) || 0;
+  };
+  await expect
+    .poll(async () => {
+      const points = parsePoints(await page.locator('#point-count').textContent());
+      return points > 500 && points < 3000 ? points : 0;
+    }, { timeout: 10_000 })
+    .toBeGreaterThan(500);
+  const summary = await previewSummary(page);
+  expect(summary.exists).toBe(true);
+  expect(summary.pathCount).toBeLessThanOrEqual(4);
+  const dom = await page.evaluate(() => ({
+    totalPaths: document.querySelectorAll('#graph path').length,
+    rows: document.querySelectorAll('#graph > g[transform] > g > path').length,
+  }));
+  expect(dom.totalPaths).toBeLessThanOrEqual(dom.rows + 4);
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 10_000 });
+  expect(Date.now() - started).toBeLessThan(10_000);
+});
+

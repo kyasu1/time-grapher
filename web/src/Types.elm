@@ -49,6 +49,7 @@ type alias Warning =
 type alias Row =
     { index : Int
     , path : String
+    , separator : Bool
     }
 
 

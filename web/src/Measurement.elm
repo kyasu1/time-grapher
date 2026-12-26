@@ -14,6 +14,7 @@ module Measurement exposing
 
 import Array
 import Geometry
+import GridPreview
 import Time
 import Types exposing (EndReason(..), Event(..), Measurement, Phase(..), Row, Warning)
 
@@ -63,7 +64,13 @@ applyEvent event m =
                             0
                     in
                     { phase = Measuring
-                    , rows = Array.fromList [ { index = index, path = Geometry.rowPath index bytes } ]
+                    , rows =
+                        Array.fromList
+                            [ { index = index
+                              , path = Geometry.rowPath index bytes
+                              , separator = GridPreview.detectSeparatorRow bytes
+                              }
+                            ]
                     , condition = ""
                     , warnings = []
                     }
@@ -77,7 +84,15 @@ applyEvent event m =
                             index =
                                 Array.length m.rows
                         in
-                        { m | rows = Array.push { index = index, path = Geometry.rowPath index bytes } m.rows }
+                        { m
+                            | rows =
+                                Array.push
+                                    { index = index
+                                    , path = Geometry.rowPath index bytes
+                                    , separator = GridPreview.detectSeparatorRow bytes
+                                    }
+                                    m.rows
+                        }
 
                 _ ->
                     m
