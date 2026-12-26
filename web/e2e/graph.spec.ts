@@ -29,10 +29,234 @@ async function saveWithName(page: Page, name: string): Promise<string> {
   return download.suggestedFilename();
 }
 
+function rowBytes(): number[] {
+  return [
+    0x1d, 0x2a, 0x30, 0x01,
+    ...Array(192).fill(0),
+    0x80,
+    ...Array(191).fill(0),
+    0x1d, 0x2f, 0x00,
+  ];
+}
+
+async function installFakeSerial(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    interface FakePort {
+      readable: ReadableStream<Uint8Array>;
+      open: () => Promise<void>;
+      close: () => Promise<void>;
+      setSignals: () => Promise<void>;
+      forget: () => Promise<void>;
+      ondisconnect: ((event: Event) => void) | null;
+      _enqueue: (bytes: number[]) => void;
+      _lost: () => void;
+    }
+    interface PendingRequest {
+      resolve: (port: FakePort) => void;
+      reject: (error: unknown) => void;
+    }
+    const state: {
+      holdRequest: boolean;
+      holdClose: boolean;
+      pendingRequest: PendingRequest | null;
+      pendingClose: (() => void) | null;
+      currentPort: FakePort | null;
+    } = {
+      holdRequest: false,
+      holdClose: false,
+      pendingRequest: null,
+      pendingClose: null,
+      currentPort: null,
+    };
+    const makePort = (): FakePort => {
+      let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          controller = c;
+        },
+      });
+      const port: FakePort = {
+        readable: stream,
+        open: async () => {},
+        close: async () => {
+          if (state.holdClose) {
+            await new Promise<void>((resolve) => {
+              state.pendingClose = resolve;
+            });
+          }
+        },
+        setSignals: async () => {},
+        forget: async () => {},
+        ondisconnect: null,
+        _enqueue(bytes: number[]) {
+          controller?.enqueue(new Uint8Array(bytes));
+        },
+        _lost() {
+          port.ondisconnect?.(new Event('disconnect'));
+        },
+      };
+      state.currentPort = port;
+      return port;
+    };
+    const fake = {
+      getPorts: async () => [],
+      requestPort: () => {
+        if (state.holdRequest) {
+          return new Promise<FakePort>((resolve, reject) => {
+            state.pendingRequest = { resolve, reject };
+          });
+        }
+        return Promise.resolve(makePort());
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    Object.defineProperty(navigator, 'serial', { value: fake, configurable: true });
+    (window as unknown as { __fakeSerial: unknown }).__fakeSerial = {
+      setHoldRequest(value: boolean) {
+        state.holdRequest = value;
+      },
+      resolveRequest() {
+        const pending = state.pendingRequest;
+        state.pendingRequest = null;
+        pending?.resolve(makePort());
+      },
+      setHoldClose(value: boolean) {
+        state.holdClose = value;
+      },
+      resolveClose() {
+        const resolve = state.pendingClose;
+        state.pendingClose = null;
+        resolve?.();
+      },
+      sendBytes(bytes: number[]) {
+        state.currentPort?._enqueue(bytes);
+      },
+      losePort() {
+        state.currentPort?._lost();
+      },
+    };
+  });
+}
+
+async function disableSerial(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    try {
+      delete (Navigator.prototype as unknown as { serial?: unknown }).serial;
+    } catch {
+      /* ignore */
+    }
+    try {
+      delete (navigator as unknown as { serial?: unknown }).serial;
+    } catch {
+      /* ignore */
+    }
+  });
+}
+
+async function fakeSerial(page: Page, method: string, arg?: unknown): Promise<void> {
+  await page.evaluate(
+    ({ method, arg }) => {
+      const control = (window as unknown as { __fakeSerial: Record<string, (value?: unknown) => void> })
+        .__fakeSerial;
+      control[method](arg);
+    },
+    { method, arg },
+  );
+}
+
+async function connectionInfo(page: Page) {
+  return await page.evaluate(() => {
+    const el = document.getElementById('connection');
+    if (!el) return null;
+    const state = el.querySelector('.conn-state');
+    const svg = state?.querySelector('svg');
+    const button = el.querySelector('button');
+    const style = getComputedStyle(el);
+    const svgStyle = svg ? getComputedStyle(svg) : null;
+    return {
+      text: (state?.textContent ?? '').trim(),
+      background: style.backgroundColor,
+      color: style.color,
+      borderStyle: style.borderTopStyle,
+      icon: {
+        circle: !!svg?.querySelector('circle'),
+        dashed: !!svg?.querySelector('circle[stroke-dasharray]'),
+        path: !!svg?.querySelector('path'),
+        line: !!svg?.querySelector('line'),
+      },
+      animation: svgStyle?.animationName ?? '',
+      button: button ? (button.textContent ?? '').trim() : null,
+    };
+  });
+}
+
+async function runInfo(page: Page) {
+  return await page.evaluate(() => {
+    const run = document.getElementById('run');
+    const heading = document.getElementById('phase-status');
+    const detail = document.getElementById('phase-detail');
+    const main = run?.querySelector('button.main');
+    const progress = document.getElementById('progress');
+    const fill = progress?.querySelector('i');
+    return {
+      heading: (heading?.textContent ?? '').trim(),
+      detail: (detail?.textContent ?? '').trim(),
+      tone: run ? getComputedStyle(run).backgroundColor : '',
+      main: main ? (main.textContent ?? '').trim() : '',
+      mainDisabled: main instanceof HTMLButtonElement ? main.disabled : null,
+      progressNow: progress?.getAttribute('aria-valuenow'),
+      progressMax: progress?.getAttribute('aria-valuemax'),
+      progressColor: fill ? getComputedStyle(fill).backgroundColor : '',
+      progressWidth: fill ? (fill as HTMLElement).style.width : '',
+    };
+  });
+}
+
+async function dialInfo(page: Page) {
+  return await page.evaluate(() => {
+    const dial = document.getElementById('dial');
+    if (!dial) return null;
+    const svg = dial.querySelector('svg');
+    const needle = svg?.querySelector('[data-needle]');
+    const value = svg?.querySelector('#instrument-value');
+    return {
+      needle: needle?.getAttribute('transform') ?? null,
+      value: (value?.textContent ?? '').trim(),
+      label: dial.getAttribute('aria-label') ?? '',
+    };
+  });
+}
+
+async function dragOnGraph(
+  page: Page,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): Promise<void> {
+  const box = await page.locator('#graph-overlay').boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + x1, box!.y + y1);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + x2, box!.y + y2, { steps: 5 });
+  await page.mouse.up();
+}
+
+async function rateLineWidths(page: Page, selector: string): Promise<string[]> {
+  return await page.evaluate(
+    (sel) =>
+      Array.from(document.querySelectorAll(`${sel} line[stroke="red"]`)).map(
+        (line) => line.getAttribute('stroke-width') ?? '',
+      ),
+    selector,
+  );
+}
+
 test('再生でグラフが描かれ、条件と打点数が表示される', async ({ page }) => {
   await openApp(page);
   await replay(page, fixture('rate_plus20.bin'));
-  await expect(page.locator('#phase-status')).toHaveText('途中終了');
+  await expect(page.locator('#phase-status')).toHaveText('途中で終了しました');
   await expect(page.locator('#point-count')).toHaveText('1,200 / 3,000 打点');
   await expect
     .poll(async () => (await page.locator('#graph').textContent()) ?? '')
@@ -408,9 +632,17 @@ test('測定線ハンドルはキーボードで1ドット・Shiftで10ドット
 
 test('自動スクロールで最新の打点が見える位置までスクロールする', async ({ page }) => {
   await openApp(page);
-  await replay(page, fixture('rate_plus20.bin'));
+  await replay(page, fixture('full375.bin'));
   const scrollLeft = await page.locator('#graph-scroll').evaluate((el) => el.scrollLeft);
   expect(scrollLeft).toBeGreaterThan(0);
+});
+
+test('縦表示でも自動スクロールで最新の打点が見える位置までスクロールする', async ({ page }) => {
+  await openApp(page);
+  await page.getByLabel('縦', { exact: true }).check();
+  await replay(page, fixture('full375.bin'));
+  const scrollTop = await page.locator('#graph-scroll').evaluate((el) => el.scrollTop);
+  expect(scrollTop).toBeGreaterThan(0);
 });
 
 test('localStorage が使えなくても起動して操作できる', async ({ page }) => {
@@ -430,11 +662,11 @@ test('localStorage が使えなくても起動して操作できる', async ({ p
 test('375行で終了部を受けると測定終了、終了部のない再生は再生終了になる', async ({ page }) => {
   await openApp(page);
   await replay(page, fixture('full375.bin'));
-  await expect(page.locator('#phase-status')).toHaveText('測定終了');
+  await expect(page.locator('#phase-status')).toHaveText('測定が終わりました');
   await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
 
   await page.locator('input[type="file"]').setInputFiles(fixture('no_trailer.bin'));
-  await expect(page.locator('#phase-status')).toHaveText('再生終了', { timeout: 20_000 });
+  await expect(page.locator('#phase-status')).toHaveText('再生が終わりました', { timeout: 20_000 });
   await expect(page.locator('#point-count')).toHaveText('80 / 3,000 打点');
 });
 
@@ -1360,4 +1592,445 @@ test('印刷用SVGは300dpiで孤立した点が縦横ともすべて描かれ�
     }, orientation);
     expect(result.missing, `${orientation} 300dpi`).toEqual([]);
   }
+});
+
+test('接続の6通りの表示が、文言・色・印で区別される', async ({ page }) => {
+  await installFakeSerial(page);
+  await openApp(page);
+
+  const off = await connectionInfo(page);
+  expect(off).toMatchObject({
+    text: '未接続',
+    background: 'rgb(180, 191, 201)',
+    color: 'rgb(23, 33, 45)',
+    button: '接続',
+  });
+  expect(off!.icon).toEqual({ circle: true, dashed: false, path: false, line: false });
+
+  await fakeSerial(page, 'setHoldRequest', true);
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続しています…');
+  const connecting = await connectionInfo(page);
+  expect(connecting).toMatchObject({
+    background: 'rgb(245, 184, 46)',
+    color: 'rgb(59, 41, 0)',
+    button: null,
+  });
+  expect(connecting!.icon).toEqual({ circle: true, dashed: true, path: false, line: false });
+  expect(connecting!.animation).not.toBe('none');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(async () => (await connectionInfo(page))?.animation).toBe('none');
+  await page.emulateMedia({ reducedMotion: null });
+
+  await fakeSerial(page, 'resolveRequest');
+  await fakeSerial(page, 'setHoldRequest', false);
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続済み');
+  const on = await connectionInfo(page);
+  expect(on).toMatchObject({
+    background: 'rgb(10, 116, 80)',
+    color: 'rgb(255, 255, 255)',
+    button: '切断',
+  });
+  expect(on!.icon).toEqual({ circle: true, dashed: false, path: true, line: false });
+
+  await fakeSerial(page, 'setHoldClose', true);
+  await page.getByRole('button', { name: '切断', exact: true }).click();
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('切断しています…');
+  const disconnecting = await connectionInfo(page);
+  expect(disconnecting).toMatchObject({
+    background: 'rgb(245, 184, 46)',
+    color: 'rgb(59, 41, 0)',
+    button: null,
+  });
+  expect(disconnecting!.icon).toEqual({ circle: true, dashed: true, path: false, line: false });
+  expect(disconnecting!.animation).not.toBe('none');
+  await fakeSerial(page, 'resolveClose');
+  await fakeSerial(page, 'setHoldClose', false);
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('未接続');
+
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続済み');
+  await fakeSerial(page, 'losePort');
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続が切れました');
+  const lost = await connectionInfo(page);
+  expect(lost).toMatchObject({
+    background: 'rgb(176, 20, 58)',
+    color: 'rgb(255, 255, 255)',
+    button: '接続',
+  });
+  expect(lost!.icon).toEqual({ circle: true, dashed: false, path: true, line: false });
+  await expect(page.locator('#errors')).toContainText(
+    '機器との接続が切れました。ケーブルを確認してください。',
+  );
+  await expect(page.getByRole('button', { name: '再接続', exact: true })).toBeVisible();
+
+  const states = [off, connecting, on, disconnecting, lost];
+  expect(
+    new Set(
+      states.map((s) => JSON.stringify({ text: s!.text, background: s!.background, icon: s!.icon })),
+    ).size,
+  ).toBe(5);
+});
+
+test('非対応ブラウザの表示と、再生・保存が使えること', async ({ page }) => {
+  await disableSerial(page);
+  await openApp(page);
+  const info = await connectionInfo(page);
+  expect(info).toMatchObject({
+    text: 'このブラウザは非対応',
+    background: 'rgb(255, 255, 255)',
+    color: 'rgb(23, 33, 45)',
+    borderStyle: 'dashed',
+    button: null,
+  });
+  expect(info!.icon).toEqual({ circle: true, dashed: false, path: false, line: true });
+  await expect(page.locator('#unsupported-message')).toHaveText(
+    'このブラウザは機器との接続に対応していません。PC版のChromeまたはEdgeで開いてください。',
+  );
+  const run = await runInfo(page);
+  expect(run.mainDisabled).toBe(true);
+  await replay(page, fixture('rate0.bin'));
+  await expect(page.locator('#graph')).toBeVisible();
+});
+
+test('測定の帯の見出しと主ボタンが8章の表と一致する（再生）', async ({ page }) => {
+  await openApp(page);
+  let info = await runInfo(page);
+  expect(info).toMatchObject({
+    heading: '測定を始めましょう',
+    main: '測定待機',
+    tone: 'rgb(243, 245, 247)',
+    mainDisabled: false,
+  });
+  expect(info.progressMax).toBe('3000');
+  expect(info.progressNow).toBe('0');
+
+  await page.locator('input[type="file"]').setInputFiles(fixture('full375.bin'));
+  await expect.poll(async () => (await runInfo(page)).heading).toBe('生データを再生しています');
+  info = await runInfo(page);
+  expect(info.mainDisabled).toBe(true);
+  await expect
+    .poll(async () => (await runInfo(page)).heading, { timeout: 20_000 })
+    .toBe('測定が終わりました');
+  info = await runInfo(page);
+  expect(info).toMatchObject({
+    main: '次の測定を待機',
+    tone: 'rgb(243, 245, 247)',
+    mainDisabled: false,
+    progressNow: '3000',
+    progressColor: 'rgb(10, 116, 80)',
+  });
+
+  await page.locator('input[type="file"]').setInputFiles(fixture('rate0.bin'));
+  await expect
+    .poll(async () => (await runInfo(page)).heading, { timeout: 20_000 })
+    .toBe('途中で終了しました');
+  info = await runInfo(page);
+  expect(info).toMatchObject({
+    main: '次の測定を待機',
+    tone: 'rgb(243, 245, 247)',
+    progressColor: 'rgb(10, 116, 80)',
+  });
+  expect(Number(info.progressNow)).toBeGreaterThan(0);
+
+  await page.locator('input[type="file"]').setInputFiles(fixture('no_trailer.bin'));
+  await expect
+    .poll(async () => (await runInfo(page)).heading, { timeout: 20_000 })
+    .toBe('再生が終わりました');
+  info = await runInfo(page);
+  expect(info).toMatchObject({
+    main: '次の測定を待機',
+    tone: 'rgb(243, 245, 247)',
+    progressColor: 'rgb(10, 116, 80)',
+  });
+});
+
+test('測定の帯の見出しと主ボタンが8章の表と一致する（接続・測定）', async ({ page }) => {
+  await installFakeSerial(page);
+  await openApp(page);
+  let info = await runInfo(page);
+  expect(info).toMatchObject({
+    heading: '測定を始めましょう',
+    main: '測定待機',
+    tone: 'rgb(243, 245, 247)',
+  });
+
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続済み');
+  await page.getByRole('button', { name: '測定待機', exact: true }).click();
+  await expect
+    .poll(async () => (await runInfo(page)).heading)
+    .toBe('WT-2000の赤ボタンを押してください');
+  info = await runInfo(page);
+  expect(info).toMatchObject({ main: '待機を解除', tone: 'rgb(245, 184, 46)' });
+
+  await fakeSerial(page, 'sendBytes', rowBytes());
+  await expect.poll(async () => (await runInfo(page)).heading).toBe('測定しています');
+  info = await runInfo(page);
+  expect(info).toMatchObject({
+    main: '測定を終了',
+    tone: 'rgb(19, 40, 73)',
+    progressColor: 'rgb(10, 116, 80)',
+  });
+  expect(info.mainDisabled).toBe(false);
+  await expect(page.locator('#point-count')).toHaveText('8 / 3,000 打点');
+  await expect(page.locator('#elapsed-status')).toBeVisible();
+
+  await page.getByRole('button', { name: '測定を終了', exact: true }).click();
+  await expect.poll(async () => (await runInfo(page)).heading).toBe('アプリで終了しました');
+  info = await runInfo(page);
+  expect(info).toMatchObject({
+    main: '次の測定を待機',
+    tone: 'rgb(243, 245, 247)',
+    progressColor: 'rgb(10, 116, 80)',
+  });
+
+  await page.getByRole('button', { name: '次の測定を待機', exact: true }).click();
+  await expect
+    .poll(async () => (await runInfo(page)).heading)
+    .toBe('WT-2000の赤ボタンを押してください');
+  info = await runInfo(page);
+  expect(info.detail).toBe('測定が始まると、表示中のグラフは消えます');
+
+  await fakeSerial(page, 'sendBytes', rowBytes());
+  await expect.poll(async () => (await runInfo(page)).heading).toBe('測定しています');
+  await fakeSerial(page, 'losePort');
+  await expect.poll(async () => (await runInfo(page)).heading).toBe('切断により中断しました');
+  info = await runInfo(page);
+  expect(info).toMatchObject({
+    main: '測定待機',
+    tone: 'rgb(243, 245, 247)',
+    progressColor: 'rgb(176, 20, 58)',
+  });
+  await expect(page.locator('#errors')).toContainText(
+    '機器との接続が切れました。ケーブルを確認してください。',
+  );
+});
+
+test('時間切れで終了しましたと帯・進み具合が変わる', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await installFakeSerial(page);
+  await openApp(page);
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続済み');
+  await page.getByRole('button', { name: '測定待機', exact: true }).click();
+  await expect
+    .poll(async () => (await runInfo(page)).heading)
+    .toBe('WT-2000の赤ボタンを押してください');
+  await fakeSerial(page, 'sendBytes', rowBytes());
+  await expect.poll(async () => (await runInfo(page)).heading).toBe('測定しています');
+  await page.clock.fastForward(660_000);
+  await expect.poll(async () => (await runInfo(page)).heading).toBe('時間切れで終了しました');
+  const info = await runInfo(page);
+  expect(info).toMatchObject({
+    main: '次の測定を待機',
+    tone: 'rgb(243, 245, 247)',
+    progressColor: 'rgb(176, 20, 58)',
+  });
+  await expect(page.locator('#timeout-message')).toBeVisible();
+});
+
+test('再接続は接続だけを行い、待機しない', async ({ page }) => {
+  await installFakeSerial(page);
+  await openApp(page);
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続済み');
+  await fakeSerial(page, 'losePort');
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続が切れました');
+  await expect(page.getByRole('button', { name: '再接続', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '再接続', exact: true }).click();
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続済み');
+  const info = await runInfo(page);
+  expect(info.heading).toBe('測定を始めましょう');
+  expect(info.main).toBe('測定待機');
+  await expect(page.getByRole('button', { name: '再接続', exact: true })).toHaveCount(0);
+});
+
+test('計器の針と数字が選んだ線の日差と一致し、追加・選択・削除で選択が移る', async ({
+  page,
+}) => {
+  await openApp(page);
+  await replay(page, fixture('rate0.bin'));
+  let dial = await dialInfo(page);
+  expect(dial).not.toBeNull();
+  expect(dial!.needle).toBeNull();
+  expect(dial!.value).toBe('線を引くと表示');
+  expect(dial!.label).toContain('日差');
+  await expect(page.locator('#rate-lines li')).toHaveCount(0);
+
+  await dragOnGraph(page, 156, 272, 1236, 92);
+  await expect(page.locator('#rate-lines li')).toHaveCount(1);
+  await expect.poll(async () => (await dialInfo(page))?.needle).toBe('rotate(40 105 100)');
+  dial = await dialInfo(page);
+  expect(dial!.value).toBe('+20.0');
+  expect(dial!.label).toContain('+20.0 秒/日');
+  await expect(page.locator('#rate-lines li button.pick').first()).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(await rateLineWidths(page, '#graph')).toEqual(['3']);
+  expect(await rateLineWidths(page, '#export-graph')).toEqual(['2']);
+
+  await dragOnGraph(page, 156, 330, 696, 420);
+  await expect(page.locator('#rate-lines li')).toHaveCount(2);
+  await expect.poll(async () => (await dialInfo(page))?.needle).toBe('rotate(-40 105 100)');
+  dial = await dialInfo(page);
+  expect(dial!.value).toBe('-20.0');
+  expect(dial!.label).toContain('-20.0 秒/日');
+  expect(
+    await page
+      .locator('#rate-lines li button.pick')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('aria-pressed'))),
+  ).toEqual(['false', 'true']);
+  expect(await rateLineWidths(page, '#graph')).toEqual(['1.5', '3']);
+  expect(await rateLineWidths(page, '#export-graph')).toEqual(['2', '2']);
+
+  await page.locator('#rate-lines li button.pick').first().click();
+  await expect.poll(async () => (await dialInfo(page))?.needle).toBe('rotate(40 105 100)');
+  expect(
+    await page
+      .locator('#rate-lines li button.pick')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('aria-pressed'))),
+  ).toEqual(['true', 'false']);
+  expect(await rateLineWidths(page, '#graph')).toEqual(['3', '1.5']);
+
+  await dragOnGraph(page, 156, 330, 264, 330);
+  await expect.poll(async () => (await dialInfo(page))?.needle).toBe('rotate(-50 105 100)');
+  dial = await dialInfo(page);
+  expect(dial!.value).toBe('-25.0');
+  expect(
+    await page
+      .locator('#rate-lines li button.pick')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('aria-pressed'))),
+  ).toEqual(['false', 'true']);
+  expect(await rateLineWidths(page, '#graph')).toEqual(['1.5', '3']);
+
+  await page.getByRole('button', { name: '測定線2を削除', exact: true }).click();
+  await expect(page.locator('#rate-lines li')).toHaveCount(1);
+  await expect.poll(async () => (await dialInfo(page))?.needle).toBe('rotate(40 105 100)');
+  await expect(page.locator('#rate-lines li button.pick').first()).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(await rateLineWidths(page, '#graph')).toEqual(['3']);
+
+  await page.getByRole('button', { name: 'すべて削除', exact: true }).click();
+  await expect(page.locator('#rate-lines li')).toHaveCount(0);
+  await expect.poll(async () => (await dialInfo(page))?.needle).toBeNull();
+  dial = await dialInfo(page);
+  expect(dial!.value).toBe('線を引くと表示');
+
+  await dragOnGraph(page, 56, 272, 164, 182);
+  await expect.poll(async () => (await dialInfo(page))?.needle).toBe('rotate(120 105 100)');
+  dial = await dialInfo(page);
+  expect(dial!.value).toBe('+100.0');
+  expect(dial!.label).toContain('+100.0 秒/日');
+
+  await dragOnGraph(page, 556, 272, 664, 362);
+  await expect.poll(async () => (await dialInfo(page))?.needle).toBe('rotate(-120 105 100)');
+  dial = await dialInfo(page);
+  expect(dial!.value).toBe('-100.0');
+
+  await page.getByRole('button', { name: 'すべて削除', exact: true }).click();
+  await dragOnGraph(page, 56, 272, 63, 282);
+  await expect(page.locator('#rate-lines li')).toHaveCount(1);
+  await expect.poll(async () => (await dialInfo(page))?.value).toBe('—');
+  dial = await dialInfo(page);
+  expect(dial!.needle).toBeNull();
+  expect(dial!.label).toContain('日差');
+});
+
+test('幅1440pxの横表示でグラフの枠が画面の幅いっぱいになり、幅400pxでもページが横にはみ出さない', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await openApp(page);
+  await replay(page, fixture('rate0.bin'));
+  const paper = await page.locator('#graph-scroll').boundingBox();
+  expect(paper).not.toBeNull();
+  const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
+  expect(Math.abs(paper!.width - viewportWidth)).toBeLessThanOrEqual(1);
+  expect(paper!.width).toBeGreaterThan(1400);
+
+  await page.getByLabel('縦', { exact: true }).check();
+  await expect
+    .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+    .toContain('416 48');
+  const verticalPaper = await page.locator('#graph-scroll').boundingBox();
+  expect(verticalPaper).not.toBeNull();
+  expect(Math.abs(verticalPaper!.width - 480)).toBeLessThanOrEqual(1);
+  const dialBox = await page.locator('#dial').boundingBox();
+  expect(dialBox).not.toBeNull();
+  expect(dialBox!.x).toBeGreaterThanOrEqual(verticalPaper!.x + verticalPaper!.width - 1);
+
+  await page.setViewportSize({ width: 400, height: 900 });
+  await page.getByLabel('横', { exact: true }).check();
+  await expect
+    .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+    .toBe('matrix(0 1 1 0 56 80)');
+  const overflowH = await page.evaluate(() => ({
+    doc: document.documentElement.scrollWidth,
+    body: document.body.scrollWidth,
+    width: document.documentElement.clientWidth,
+  }));
+  expect(overflowH.doc).toBeLessThanOrEqual(overflowH.width);
+  expect(overflowH.body).toBeLessThanOrEqual(overflowH.width);
+
+  await page.getByLabel('縦', { exact: true }).check();
+  await expect
+    .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+    .toContain('416 48');
+  const overflowV = await page.evaluate(() => ({
+    doc: document.documentElement.scrollWidth,
+    body: document.body.scrollWidth,
+    width: document.documentElement.clientWidth,
+  }));
+  expect(overflowV.doc).toBeLessThanOrEqual(overflowV.width);
+  expect(overflowV.body).toBeLessThanOrEqual(overflowV.width);
+
+  await page.getByRole('button', { name: 'リセット', exact: true }).click();
+  const overflowIdle = await page.evaluate(() => ({
+    doc: document.documentElement.scrollWidth,
+    body: document.body.scrollWidth,
+    width: document.documentElement.clientWidth,
+  }));
+  expect(overflowIdle.doc).toBeLessThanOrEqual(overflowIdle.width);
+  expect(overflowIdle.body).toBeLessThanOrEqual(overflowIdle.width);
+});
+
+test('生データの見出しにサイズと使用量の棒を出す', async ({ page }) => {
+  await installFakeSerial(page);
+  await openApp(page);
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続済み');
+  await page.getByRole('button', { name: '測定待機', exact: true }).click();
+  await expect
+    .poll(async () => (await runInfo(page)).heading)
+    .toBe('WT-2000の赤ボタンを押してください');
+  await fakeSerial(page, 'sendBytes', rowBytes());
+  await expect.poll(async () => (await runInfo(page)).heading).toBe('測定しています');
+  const summary = page.locator('#raw-data summary');
+  await expect(summary).toContainText('生データ');
+  await expect(summary).toContainText('391 バイト');
+  const meter = page.locator('#raw-meter');
+  await expect(meter).toHaveAttribute('role', 'progressbar');
+  await expect(meter).toHaveAttribute('aria-valuemax', '4194304');
+  await expect.poll(async () => Number(await meter.getAttribute('aria-valuenow'))).toBe(391);
+  const width = await meter.locator('i').evaluate((el) => (el as HTMLElement).style.width);
+  expect(parseFloat(width)).toBeGreaterThan(0);
+});
+
+test('縦表示・倍率50%でも測定線のドラッグ位置が正しい', async ({ page }) => {
+  await openApp(page);
+  await page.getByLabel('縦', { exact: true }).check();
+  await page.getByLabel('50', { exact: true }).check();
+  await replay(page, fixture('rate0.bin'));
+  await expect
+    .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+    .toBe('matrix(-0.5 0 0 1 224 48)');
+  await dragOnGraph(page, 128, 96, 173, 636);
+  await expect(page.locator('#rate-lines li')).toHaveCount(1);
+  await expect.poll(async () => (await dialInfo(page))?.needle).toBe('rotate(40 105 100)');
+  const dial = await dialInfo(page);
+  expect(dial!.value).toBe('+20.0');
 });

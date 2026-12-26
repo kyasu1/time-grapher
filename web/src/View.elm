@@ -6,10 +6,13 @@ import Graph
 import Html
 import Html.Attributes as Attr
 import Html.Events as Events
+import Instrument
 import Json.Decode
 import Msg exposing (Msg(..), SaveDialog)
 import PrintGraph
 import RateLine
+import Svg
+import Svg.Attributes as A
 import Types exposing (Connection(..), EndReason(..), Measurement, Orientation(..), Phase(..), PrintPosition(..), RateLine, Settings, Warning)
 
 
@@ -38,23 +41,14 @@ type alias ViewModel =
 
 view : ViewModel -> Html.Html Msg
 view model =
-    Html.div [ Attr.class "app-root min-h-screen bg-gray-100 text-gray-900" ]
-        [ headerView model
-        , Html.main_
-            [ Attr.class "screen-only flex flex-col gap-4 p-4 md:flex-row" ]
-            [ Html.div [ Attr.class "min-w-0 flex-1 space-y-3" ]
-                (saveDialogView model.saveDialog
-                    ++ [ statusView model
-                       , phaseMessageView model
-                       , instructionsOrGraph model
-                       , armedWithGraphView model
-                       , noticeView model.notice
-                       , finishNoticeView model.finishNotice
-                       , warningView model.warnings
-                       , errorView model.errors
-                       ]
-                )
-            , sidebar model
+    Html.div [ Attr.class "app-root" ]
+        [ Html.div [ Attr.class "screen-only" ]
+            [ headerView model
+            , runBandView model
+            , progressView model
+            , noticesView model
+            , toolsView model
+            , stageView model
             ]
         , printArea model
         ]
@@ -62,21 +56,10 @@ view model =
 
 headerView : ViewModel -> Html.Html Msg
 headerView model =
-    Html.header
-        [ Attr.class "screen-only flex flex-wrap items-center gap-3 bg-white px-4 py-3 shadow" ]
-        [ Html.h1 [ Attr.class "text-xl font-bold" ] [ Html.text "Time Grapher" ]
-        , Html.span [ Attr.class "rounded px-2 py-1 text-sm font-medium", Attr.attribute "aria-live" "polite" ] [ Html.text (connectionText model.connection) ]
-        , Html.div [ Attr.class "flex flex-wrap gap-2" ]
-            [ connectionButton model
-            , waitButton model
-            , Html.button
-                [ Attr.type_ "button"
-                , Attr.class btnClass
-                , Events.onClick ResetPressed
-                ]
-                [ Html.text "リセット" ]
-            ]
-        , Html.div [ Attr.class "ml-auto flex gap-2" ]
+    Html.header [ Attr.class "top" ]
+        [ Html.h1 [] [ Html.text "Time Grapher" ]
+        , connectionView model
+        , Html.div [ Attr.class "out" ]
             [ noRowsButton "保存" (Array.isEmpty model.measurement.rows) SavePressed
             , noRowsButton "コピー" (Array.isEmpty model.measurement.rows) CopyPressed
             , noRowsButton "印刷" (Array.isEmpty model.measurement.rows) PrintPressed
@@ -84,249 +67,500 @@ headerView model =
         ]
 
 
-connectionButton : ViewModel -> Html.Html Msg
-connectionButton model =
+connectionView : ViewModel -> Html.Html Msg
+connectionView model =
     let
-        connected =
-            model.connection == Connected
+        lost =
+            model.connection == Disconnected && List.member "port-lost" model.errors
 
-        disabled =
-            model.playing
-                || model.connection == Unsupported
-                || model.connection == Connecting
-                || model.connection == Disconnecting
+        key =
+            connectionKey model.connection lost
 
         label =
+            connectionLabel model.connection lost
+
+        action =
             case model.connection of
                 Connected ->
-                    "切断"
+                    Just ( "切断", DisconnectPressed )
 
-                Connecting ->
-                    "接続中…"
-
-                Disconnecting ->
-                    "切断中…"
+                Disconnected ->
+                    Just ( "接続", ConnectPressed )
 
                 _ ->
-                    "接続"
+                    Nothing
     in
-    Html.button
-        [ Attr.type_ "button"
-        , Attr.class btnClass
-        , Attr.disabled disabled
-        , Events.onClick
-            (if connected then
-                DisconnectPressed
-
-             else
-                ConnectPressed
-            )
+    Html.div
+        [ Attr.id "connection"
+        , Attr.class "conn"
+        , Attr.attribute "data-connection" key
         ]
-        [ Html.text label ]
-
-
-waitButton : ViewModel -> Html.Html Msg
-waitButton model =
-    let
-        label =
-            case model.measurement.phase of
-                Armed ->
-                    "待機を解除"
-
-                Measuring ->
-                    "測定を終了"
-
-                _ ->
-                    "測定待機"
-
-        disabled =
-            model.playing
-                || model.connection == Unsupported
-                || model.connection == Connecting
-                || model.connection == Disconnecting
-
-        class =
-            if model.measurement.phase == Measuring then
-                "rounded bg-red-700 px-4 py-2 font-bold text-white hover:bg-red-800 disabled:opacity-50"
-
-            else
-                "rounded bg-blue-700 px-4 py-2 font-bold text-white hover:bg-blue-800 disabled:opacity-50"
-    in
-    Html.button
-        [ Attr.type_ "button"
-        , Attr.class class
-        , Attr.disabled disabled
-        , Events.onClick WaitPressed
-        ]
-        [ Html.text label ]
-
-
-noRowsButton : String -> Bool -> Msg -> Html.Html Msg
-noRowsButton label disabled msg =
-    Html.button
-        [ Attr.type_ "button"
-        , Attr.class btnClass
-        , Attr.disabled disabled
-        , Events.onClick msg
-        ]
-        [ Html.text label ]
-
-
-statusView : ViewModel -> Html.Html Msg
-statusView model =
-    Html.div [ Attr.class "flex flex-wrap items-center gap-3" ]
-        [ Html.span [ Attr.id "phase-status", Attr.class "font-medium", Attr.attribute "aria-live" "polite" ]
-            [ Html.text (phaseText model.measurement.phase) ]
-        , case model.elapsedSeconds of
-            Just seconds ->
-                Html.span [ Attr.id "elapsed-status", Attr.class "text-gray-700", Attr.attribute "aria-live" "polite" ]
-                    [ Html.text ("経過時間 " ++ formatElapsed seconds) ]
+        [ Html.span
+            [ Attr.class "conn-state"
+            , Attr.attribute "role" "status"
+            , Attr.attribute "aria-live" "polite"
+            ]
+            [ connectionIcon key, Html.text label ]
+        , case action of
+            Just ( text, msg ) ->
+                Html.button
+                    [ Attr.type_ "button"
+                    , Attr.disabled model.playing
+                    , Events.onClick msg
+                    ]
+                    [ Html.text text ]
 
             Nothing ->
                 Html.text ""
-        , Html.span [ Attr.id "point-count", Attr.class "text-gray-700", Attr.attribute "aria-hidden" "true" ]
-            [ Html.text (formatPointCount (Array.length model.measurement.rows) ++ " / 3,000 打点") ]
-        , if model.stale then
-            Html.span [ Attr.id "stale-warning", Attr.class "font-medium text-red-700", Attr.attribute "aria-live" "polite" ]
-                [ Html.text "データが届いていません。時計が外れていないか確認してください" ]
-
-          else
-            Html.text ""
         ]
 
 
-phaseMessageView : ViewModel -> Html.Html Msg
-phaseMessageView model =
-    let
-        noBeatsMessage =
-            if model.noBeats then
-                [ Html.p [ Attr.id "no-beats-message", Attr.class "rounded border border-red-300 bg-red-50 px-3 py-2 font-medium text-red-800" ]
-                    [ Html.text "時計の音を検出できませんでした。時計の位置と感度つまみを確認してください" ]
-                ]
+connectionKey : Connection -> Bool -> String
+connectionKey connection lost =
+    case connection of
+        Unsupported ->
+            "none"
+
+        Disconnected ->
+            if lost then
+                "lost"
 
             else
-                []
+                "off"
 
-        timeoutMessage =
-            case model.measurement.phase of
-                Ended TimedOut ->
-                    [ Html.p [ Attr.id "timeout-message", Attr.class "rounded border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900" ]
-                        [ Html.text "最大測定時間を超えたため、測定を終了しました。WT-2000が測定中の場合は、緑ボタンと青ボタンを同時に押して停止してください。" ]
-                    ]
+        Connecting ->
+            "busy"
 
-                _ ->
-                    []
+        Connected ->
+            "on"
+
+        Disconnecting ->
+            "busy"
+
+
+connectionLabel : Connection -> Bool -> String
+connectionLabel connection lost =
+    case connection of
+        Unsupported ->
+            "このブラウザは非対応"
+
+        Disconnected ->
+            if lost then
+                "接続が切れました"
+
+            else
+                "未接続"
+
+        Connecting ->
+            "接続しています…"
+
+        Connected ->
+            "接続済み"
+
+        Disconnecting ->
+            "切断しています…"
+
+
+connectionIcon : String -> Html.Html Msg
+connectionIcon key =
+    let
+        svg attrs children =
+            Svg.svg
+                ([ A.viewBox "0 0 18 18"
+                 , Attr.attribute "aria-hidden" "true"
+                 ]
+                    ++ attrs
+                )
+                children
     in
-    Html.div [ Attr.class "space-y-2" ] (noBeatsMessage ++ timeoutMessage)
-
-
-instructionsOrGraph : ViewModel -> Html.Html Msg
-instructionsOrGraph model =
-    if Array.isEmpty model.measurement.rows then
-        Html.div [ Attr.id "instructions", Attr.class "rounded border bg-white p-6" ]
-            [ if model.serialSupported then
-                Html.p []
-                    [ Html.text "1. 時計をWT-2000にセットする 2.［測定待機］を押す（初回はポートを選ぶ）3. WT-2000で『タイムグラフ』を選び、赤ボタンを押す" ]
-
-              else
-                Html.div [ Attr.class "space-y-2" ]
-                    [ Html.p [ Attr.id "unsupported-message", Attr.class "font-medium text-red-800" ]
-                        [ Html.text "このブラウザは機器との接続に対応していません。PC版のChromeまたはEdgeで開いてください。" ]
-                    , Html.p []
-                        [ Html.text "1. 時計をWT-2000にセットする 2.［測定待機］を押す（初回はポートを選ぶ）3. WT-2000で『タイムグラフ』を選び、赤ボタンを押す" ]
-                    , Html.p [ Attr.class "text-sm text-gray-700" ]
-                        [ Html.text "生データの再生、表示、保存は使えます。" ]
-                    ]
-            ]
-
-    else
-        Html.div
-            [ Attr.id "graph-scroll"
-            , Attr.class "overflow-auto rounded border bg-white"
-            , Attr.style "max-height" "80vh"
-            ]
-            [ Html.div [ Attr.class "relative inline-block" ]
-                [ Graph.view
-                    model.title
-                    model.settings
-                    model.measurement
-                    model.rateLines
-                    model.selectedRateLineId
-                    model.previewLine
-                , Html.div
-                    [ Attr.id "graph-overlay"
-                    , Attr.class "absolute inset-0"
-                    , Attr.style "cursor" "crosshair"
-                    , Attr.style "touch-action" "none"
-                    , Events.on "pointerdown" (pointerDecoder PointerDown)
-                    , Events.on "pointermove" (pointerDecoder PointerMove)
-                    , Events.on "pointerup" (Json.Decode.succeed PointerUp)
-                    , Events.on "pointercancel" (Json.Decode.succeed PointerUp)
+    case key of
+        "busy" ->
+            svg []
+                [ Svg.circle
+                    [ A.cx "9"
+                    , A.cy "9"
+                    , A.r "6.5"
+                    , A.fill "none"
+                    , A.stroke "currentColor"
+                    , A.strokeWidth "3"
+                    , A.strokeDasharray "26 15"
                     ]
                     []
                 ]
+
+        "on" ->
+            svg []
+                [ Svg.circle [ A.cx "9", A.cy "9", A.r "8", A.fill "#ffffff" ] []
+                , Svg.path
+                    [ A.d "M5 9.3l2.8 2.8L13 6.6"
+                    , A.fill "none"
+                    , A.stroke "#0a7450"
+                    , A.strokeWidth "2.4"
+                    ]
+                    []
+                ]
+
+        "lost" ->
+            svg []
+                [ Svg.circle [ A.cx "9", A.cy "9", A.r "8", A.fill "#ffffff" ] []
+                , Svg.path
+                    [ A.d "M6 6l6 6M12 6l-6 6"
+                    , A.fill "none"
+                    , A.stroke "#b0143a"
+                    , A.strokeWidth "2.4"
+                    ]
+                    []
+                ]
+
+        "none" ->
+            svg []
+                [ Svg.circle
+                    [ A.cx "9"
+                    , A.cy "9"
+                    , A.r "6.5"
+                    , A.fill "none"
+                    , A.stroke "currentColor"
+                    , A.strokeWidth "2.2"
+                    ]
+                    []
+                , Svg.line
+                    [ A.x1 "4.5"
+                    , A.y1 "13.5"
+                    , A.x2 "13.5"
+                    , A.y2 "4.5"
+                    , A.stroke "currentColor"
+                    , A.strokeWidth "2.2"
+                    ]
+                    []
+                ]
+
+        _ ->
+            svg []
+                [ Svg.circle
+                    [ A.cx "9"
+                    , A.cy "9"
+                    , A.r "6.5"
+                    , A.fill "none"
+                    , A.stroke "currentColor"
+                    , A.strokeWidth "2.5"
+                    ]
+                    []
+                ]
+
+
+runBandView : ViewModel -> Html.Html Msg
+runBandView model =
+    let
+        rows =
+            Array.length model.measurement.rows
+
+        ( tone, heading, mainLabel ) =
+            runBandContent model
+
+        mainDisabled =
+            model.playing
+                || model.connection == Unsupported
+                || model.connection == Connecting
+                || model.connection == Disconnecting
+    in
+    Html.section
+        [ Attr.id "run"
+        , Attr.class "run"
+        , Attr.attribute "data-tone" tone
+        ]
+        [ Html.div [ Attr.class "run-main" ]
+            [ Html.h2
+                [ Attr.id "phase-status"
+                , Attr.attribute "aria-live" "polite"
+                , Attr.attribute "aria-atomic" "true"
+                ]
+                heading
+            , Html.p [ Attr.id "phase-detail", Attr.class "run-detail" ]
+                [ Html.text (runDetail model) ]
             ]
+        , Html.div [ Attr.class "counts", Attr.attribute "aria-hidden" "true" ]
+            (elapsedView model.elapsedSeconds ++ pointCountView rows)
+        , Html.div [ Attr.class "btns" ]
+            [ Html.button
+                [ Attr.id "primary-action"
+                , Attr.type_ "button"
+                , Attr.class "main"
+                , Attr.disabled mainDisabled
+                , Events.onClick WaitPressed
+                ]
+                [ Html.text mainLabel ]
+            , Html.button
+                [ Attr.type_ "button"
+                , Attr.class "sub"
+                , Events.onClick ResetPressed
+                ]
+                [ Html.text "リセット" ]
+            ]
+        ]
 
 
-pointerDecoder : (Float -> Float -> Msg) -> Json.Decode.Decoder Msg
-pointerDecoder construct =
-    Json.Decode.map2 construct
-        (Json.Decode.field "offsetX" Json.Decode.float)
-        (Json.Decode.field "offsetY" Json.Decode.float)
+runBandContent : ViewModel -> ( String, List (Html.Html Msg), String )
+runBandContent model =
+    let
+        ( tone, heading, mainLabel ) =
+            case model.measurement.phase of
+                Idle ->
+                    ( "plate", [ Html.text "測定を始めましょう" ], "測定待機" )
 
+                Armed ->
+                    ( "wait"
+                    , [ Html.text "WT-2000の"
+                      , Html.span [ Attr.class "knob", Attr.attribute "aria-hidden" "true" ] []
+                      , Html.text "赤ボタンを押してください"
+                      ]
+                    , "待機を解除"
+                    )
 
-armedWithGraphView : ViewModel -> Html.Html Msg
-armedWithGraphView model =
-    if model.measurement.phase == Armed && not (Array.isEmpty model.measurement.rows) then
-        Html.p [ Attr.class "text-sm text-gray-700" ]
-            [ Html.text "測定が始まると、表示中のグラフは消えます" ]
+                Measuring ->
+                    ( "live", [ Html.text "測定しています" ], "測定を終了" )
+
+                Ended Completed ->
+                    ( "plate", [ Html.text "測定が終わりました" ], "次の測定を待機" )
+
+                Ended StoppedEarly ->
+                    ( "plate", [ Html.text "途中で終了しました" ], "次の測定を待機" )
+
+                Ended StoppedInApp ->
+                    ( "plate", [ Html.text "アプリで終了しました" ], "次の測定を待機" )
+
+                Ended TimedOut ->
+                    ( "plate", [ Html.text "時間切れで終了しました" ], "次の測定を待機" )
+
+                Ended ConnectionLost ->
+                    ( "plate", [ Html.text "切断により中断しました" ], "測定待機" )
+
+                Ended ReplayEnded ->
+                    ( "plate", [ Html.text "再生が終わりました" ], "次の測定を待機" )
+    in
+    if model.playing then
+        ( tone, [ Html.text "生データを再生しています" ], mainLabel )
 
     else
-        Html.text ""
+        ( tone, heading, mainLabel )
 
 
-noticeView : Maybe String -> Html.Html Msg
+runDetail : ViewModel -> String
+runDetail model =
+    let
+        rows =
+            Array.length model.measurement.rows
+    in
+    if model.measurement.phase == Armed && rows > 0 then
+        "測定が始まると、表示中のグラフは消えます"
+
+    else
+        case model.measurement.phase of
+            Idle ->
+                if model.connection == Unsupported then
+                    "下の「生データ」から、ファイルを選んでください。"
+
+                else
+                    "［測定待機］を押すと、接続してから待機します。"
+
+            Armed ->
+                "データが届くと、測定が始まります。"
+
+            Measuring ->
+                "3,000打点で自動的に終わります。"
+
+            Ended _ ->
+                if String.isEmpty model.measurement.condition then
+                    "グラフをなぞると、日差を読み取れます。"
+
+                else
+                    model.measurement.condition
+
+
+elapsedView : Maybe Int -> List (Html.Html Msg)
+elapsedView maybeSeconds =
+    case maybeSeconds of
+        Just seconds ->
+            [ Html.div [ Attr.id "elapsed-status", Attr.class "count" ]
+                [ Html.span [] [ Html.text (formatElapsed seconds) ]
+                , Html.small [] [ Html.text "経過" ]
+                ]
+            ]
+
+        Nothing ->
+            []
+
+
+pointCountView : Int -> List (Html.Html Msg)
+pointCountView rows =
+    if rows > 0 then
+        [ Html.div [ Attr.id "point-count", Attr.class "count" ]
+            [ Html.span [] [ Html.text (formatWithCommas (rows * 8)) ]
+            , Html.small [] [ Html.text " / 3,000 打点" ]
+            ]
+        ]
+
+    else
+        []
+
+
+progressView : ViewModel -> Html.Html Msg
+progressView model =
+    let
+        rows =
+            Array.length model.measurement.rows
+
+        beats =
+            rows * 8
+
+        width =
+            clamp 0 100 (toFloat beats * 100 / 3000)
+
+        phase =
+            model.measurement.phase
+
+        cut =
+            phase == Ended ConnectionLost || phase == Ended TimedOut
+
+        jade =
+            phase == Measuring || (case phase of
+                                    Ended _ ->
+                                        True
+
+                                    _ ->
+                                        False
+                                  )
+
+        class =
+            "prog"
+                ++ (if cut then
+                        " cut"
+
+                    else if jade then
+                        " jade"
+
+                    else
+                        " idle"
+                   )
+    in
+    Html.div
+        [ Attr.id "progress"
+        , Attr.class class
+        , Attr.attribute "role" "progressbar"
+        , Attr.attribute "aria-label" "測定の進み具合"
+        , Attr.attribute "aria-valuemin" "0"
+        , Attr.attribute "aria-valuemax" "3000"
+        , Attr.attribute "aria-valuenow" (String.fromInt beats)
+        ]
+        [ Html.i [ Attr.style "width" (String.fromFloat width ++ "%") ] [] ]
+
+
+noticesView : ViewModel -> Html.Html Msg
+noticesView model =
+    Html.div [ Attr.class "notices" ]
+        (saveDialogView model.saveDialog
+            ++ unsupportedNoteView model.connection
+            ++ errorView model
+            ++ warningView model.warnings
+            ++ staleView model.stale
+            ++ timeoutView model.measurement.phase
+            ++ noBeatsView model.noBeats
+            ++ noticeView model.notice
+            ++ finishNoticeView model.finishNotice
+        )
+
+
+unsupportedNoteView : Connection -> List (Html.Html Msg)
+unsupportedNoteView connection =
+    if connection == Unsupported then
+        [ Html.div [ Attr.id "unsupported-note", Attr.class "note err", Attr.attribute "role" "note" ]
+            [ Html.p [ Attr.id "unsupported-message" ]
+                [ Html.text "このブラウザは機器との接続に対応していません。PC版のChromeまたはEdgeで開いてください。" ]
+            , Html.p [] [ Html.text "生データの再生、表示、保存は使えます。" ]
+            ]
+        ]
+
+    else
+        []
+
+
+staleView : Bool -> List (Html.Html Msg)
+staleView stale =
+    if stale then
+        [ Html.p [ Attr.id "stale-warning", Attr.class "note warn", Attr.attribute "role" "status" ]
+            [ Html.text "データが届いていません。時計が外れていないか確認してください" ]
+        ]
+
+    else
+        []
+
+
+timeoutView : Phase -> List (Html.Html Msg)
+timeoutView phase =
+    case phase of
+        Ended TimedOut ->
+            [ Html.p [ Attr.id "timeout-message", Attr.class "note warn" ]
+                [ Html.text "最大測定時間を超えたため、測定を終了しました。WT-2000が測定中の場合は、緑ボタンと青ボタンを同時に押して停止してください。" ]
+            ]
+
+        _ ->
+            []
+
+
+noBeatsView : Bool -> List (Html.Html Msg)
+noBeatsView noBeats =
+    if noBeats then
+        [ Html.p [ Attr.id "no-beats-message", Attr.class "note err" ]
+            [ Html.text "時計の音を検出できませんでした。時計の位置と感度つまみを確認してください" ]
+        ]
+
+    else
+        []
+
+
+noticeView : Maybe String -> List (Html.Html Msg)
 noticeView maybeNotice =
     case maybeNotice of
         Just notice ->
-            Html.div [ Attr.id "notice", Attr.class "rounded bg-blue-50 px-3 py-2", Attr.attribute "role" "status" ]
+            [ Html.div [ Attr.id "notice", Attr.class "note info", Attr.attribute "role" "status" ]
                 [ Html.span [] [ Html.text notice ]
                 , Html.button
                     [ Attr.type_ "button"
-                    , Attr.class "ml-2 underline"
+                    , Attr.class "link"
                     , Events.onClick DismissNotice
                     ]
                     [ Html.text "閉じる" ]
                 ]
+            ]
 
         Nothing ->
-            Html.text ""
+            []
 
 
-finishNoticeView : Maybe String -> Html.Html Msg
+finishNoticeView : Maybe String -> List (Html.Html Msg)
 finishNoticeView maybeNotice =
     case maybeNotice of
         Just notice ->
-            Html.div [ Attr.id "finish-notice", Attr.class "rounded border border-green-300 bg-green-50 px-3 py-2 font-medium text-green-900", Attr.attribute "role" "status" ]
+            [ Html.div [ Attr.id "finish-notice", Attr.class "note ok", Attr.attribute "role" "status" ]
                 [ Html.text notice ]
+            ]
 
         Nothing ->
-            Html.text ""
+            []
 
 
-warningView : List Warning -> Html.Html Msg
+warningView : List Warning -> List (Html.Html Msg)
 warningView warnings =
     if List.isEmpty warnings then
-        Html.text ""
+        []
 
     else
         let
             total =
                 List.sum (List.map .count warnings)
         in
-        Html.details [ Attr.class "rounded border bg-white px-3 py-2" ]
+        [ Html.details [ Attr.id "warnings", Attr.class "note warn" ]
             [ Html.summary [] [ Html.text ("警告 (" ++ String.fromInt total ++ "件)") ]
-            , Html.ul [ Attr.class "mt-2 space-y-1" ]
+            , Html.ul []
                 (List.map
                     (\w ->
                         Html.li []
@@ -335,40 +569,68 @@ warningView warnings =
                     warnings
                 )
             ]
+        ]
 
 
-errorView : List String -> Html.Html Msg
-errorView errors =
-    if List.isEmpty errors then
-        Html.text ""
+errorView : ViewModel -> List (Html.Html Msg)
+errorView model =
+    if List.isEmpty model.errors then
+        []
 
     else
-        Html.ul [ Attr.id "errors", Attr.class "space-y-1 text-red-800", Attr.attribute "role" "alert" ]
-            (List.map (\e -> Html.li [] [ Html.text (Graph.errorText e) ]) errors)
+        [ Html.div [ Attr.id "errors", Attr.class "note err", Attr.attribute "role" "alert" ]
+            (List.map
+                (\code ->
+                    Html.div [ Attr.class "error-row" ]
+                        [ Html.span [] [ Html.text (Graph.errorText code) ]
+                        , if code == "port-lost" && model.connection == Disconnected then
+                            Html.button
+                                [ Attr.id "reconnect"
+                                , Attr.type_ "button"
+                                , Attr.class "plain"
+                                , Attr.disabled model.playing
+                                , Events.onClick ConnectPressed
+                                ]
+                                [ Html.text "再接続" ]
+
+                          else
+                            Html.text ""
+                        ]
+                )
+                model.errors
+            )
+        ]
 
 
 saveDialogView : Maybe SaveDialog -> List (Html.Html Msg)
 saveDialogView dialog =
     case dialog of
         Just d ->
-            [ Html.div [ Attr.class "rounded border border-blue-300 bg-blue-50 p-3" ]
-                [ Html.h2 [ Attr.class "text-sm font-medium" ] [ Html.text "保存" ]
-                , Html.div [ Attr.class "mt-2 flex flex-wrap items-center gap-2" ]
-                    [ Html.label [ Attr.class "sr-only", Attr.for "save-filename" ] [ Html.text "ファイル名" ]
-                    , Html.input
-                        [ Attr.id "save-filename"
-                        , Attr.type_ "text"
-                        , Attr.value d.filename
-                        , Attr.class "w-64 rounded border px-2 py-1"
-                        , Attr.autofocus True
-                        , Events.onInput SaveFilenameChanged
-                        , Events.on "keydown" saveKeyDecoder
-                        ]
-                        []
-                    , Html.span [ Attr.class "text-gray-700" ] [ Html.text ".png" ]
-                    , Html.button [ Attr.type_ "button", Attr.class btnClass, Events.onClick SaveDialogConfirmed ] [ Html.text "ダウンロード" ]
-                    , Html.button [ Attr.id "save-cancel", Attr.type_ "button", Attr.class btnClass, Events.onClick SaveDialogCancelled ] [ Html.text "キャンセル" ]
+            [ Html.div [ Attr.class "save" ]
+                [ Html.label [ Attr.for "save-filename" ] [ Html.text "ファイル名" ]
+                , Html.input
+                    [ Attr.id "save-filename"
+                    , Attr.type_ "text"
+                    , Attr.value d.filename
+                    , Attr.autofocus True
+                    , Events.onInput SaveFilenameChanged
+                    , Events.on "keydown" saveKeyDecoder
                     ]
+                    []
+                , Html.span [] [ Html.text ".png" ]
+                , Html.button
+                    [ Attr.type_ "button"
+                    , Attr.class "go"
+                    , Events.onClick SaveDialogConfirmed
+                    ]
+                    [ Html.text "ダウンロード" ]
+                , Html.button
+                    [ Attr.id "save-cancel"
+                    , Attr.type_ "button"
+                    , Attr.class "link"
+                    , Events.onClick SaveDialogCancelled
+                    ]
+                    [ Html.text "キャンセル" ]
                 ]
             ]
 
@@ -397,124 +659,474 @@ saveKeyDecoder =
         (Json.Decode.oneOf [ Json.Decode.field "keyCode" Json.Decode.int, Json.Decode.succeed 0 ])
 
 
-sidebar : ViewModel -> Html.Html Msg
-sidebar model =
-    Html.aside [ Attr.class "screen-only w-full shrink-0 space-y-4 rounded border bg-white p-4 md:w-72" ]
-        [ Html.label [ Attr.class "block" ]
-            [ Html.span [ Attr.class "block text-sm font-medium" ] [ Html.text "タイトル" ]
-            , Html.input
-                [ Attr.type_ "text"
-                , Attr.value model.title
-                , Attr.class "mt-1 w-full rounded border px-2 py-1"
-                , Events.onInput TitleChanged
-                ]
-                []
+toolsView : ViewModel -> Html.Html Msg
+toolsView model =
+    Html.div [ Attr.class "tools" ]
+        [ Html.input
+            [ Attr.id "title-input"
+            , Attr.type_ "text"
+            , Attr.class "title"
+            , Attr.attribute "aria-label" "タイトル"
+            , Attr.placeholder "タイトルを入力（時計の名前など）"
+            , Attr.value model.title
+            , Events.onInput TitleChanged
             ]
-        , Html.fieldset []
-            [ Html.legend [ Attr.class "text-sm font-medium" ] [ Html.text "向き" ]
-            , Html.label [ Attr.class "mr-3" ]
-                [ Html.input
-                    [ Attr.type_ "radio"
-                    , Attr.name "orientation"
-                    , Attr.checked (model.settings.orientation == Horizontal)
-                    , Events.onCheck (\_ -> SetOrientation Horizontal)
-                    ]
-                    []
-                , Html.text "横"
+            []
+        , Html.span [ Attr.class "seg" ]
+            [ Html.span [ Attr.class "seg-label" ] [ Html.text "向き" ]
+            , Html.div
+                [ Attr.class "seg-group"
+                , Attr.attribute "role" "radiogroup"
+                , Attr.attribute "aria-label" "向き"
                 ]
-            , Html.label []
-                [ Html.input
-                    [ Attr.type_ "radio"
-                    , Attr.name "orientation"
-                    , Attr.checked (model.settings.orientation == Vertical)
-                    , Events.onCheck (\_ -> SetOrientation Vertical)
-                    ]
-                    []
-                , Html.text "縦"
+                [ radioOption "orientation" "横" (model.settings.orientation == Horizontal) (SetOrientation Horizontal)
+                , radioOption "orientation" "縦" (model.settings.orientation == Vertical) (SetOrientation Vertical)
                 ]
             ]
-        , Html.fieldset []
-            [ Html.legend [ Attr.class "text-sm font-medium" ] [ Html.text "倍率" ]
-            , Html.div [ Attr.class "flex gap-3" ]
-                [ radioLabel "scale" (model.settings.scale == 0.5) (SetScale 0.5) "50"
-                , radioLabel "scale" (model.settings.scale == 0.7) (SetScale 0.7) "70"
-                , radioLabel "scale" (model.settings.scale == 1.0) (SetScale 1.0) "100"
+        , Html.span [ Attr.class "seg" ]
+            [ Html.span [ Attr.class "seg-label" ] [ Html.text "倍率" ]
+            , Html.div
+                [ Attr.class "seg-group"
+                , Attr.attribute "role" "radiogroup"
+                , Attr.attribute "aria-label" "倍率"
+                ]
+                [ radioOption "scale" "50" (model.settings.scale == 0.5) (SetScale 0.5)
+                , radioOption "scale" "70" (model.settings.scale == 0.7) (SetScale 0.7)
+                , radioOption "scale" "100" (model.settings.scale == 1.0) (SetScale 1.0)
                 ]
             ]
         , checkLabel "目盛り" model.settings.showTicks ToggleShowTicks
+        , checkLabel "測定線" model.settings.showRateLines ToggleShowRateLines
         , checkLabel "自動スクロール" model.settings.autoScroll ToggleAutoScroll
-        , checkLabel "測定線を表示" model.settings.showRateLines ToggleShowRateLines
-        , checkLabel "終了を通知" model.settings.notifyFinish ToggleNotifyFinish
-        , checkLabel "自動接続" model.settings.autoConnect ToggleAutoConnect
-        , Html.label [ Attr.class "block" ]
-            [ Html.span [ Attr.class "block text-sm font-medium" ] [ Html.text "印刷位置" ]
-            , Html.select
-                [ Attr.class "mt-1 w-full rounded border bg-white px-2 py-1"
-                , Events.onInput (\v -> SetPrintPosition (printPositionFromString v))
-                ]
-                [ Html.option [ Attr.value "left", Attr.selected (model.settings.printPosition == LeftOrTop) ] [ Html.text "左または上" ]
-                , Html.option [ Attr.value "center", Attr.selected (model.settings.printPosition == Center) ] [ Html.text "中央" ]
-                , Html.option [ Attr.value "right", Attr.selected (model.settings.printPosition == RightOrBottom) ] [ Html.text "右または下" ]
-                ]
-            ]
-        , rateLineView model.rateLines
-        , captureView model
         ]
 
 
-radioLabel : String -> Bool -> Msg -> String -> Html.Html Msg
-radioLabel name checked msg label =
-    Html.label [ Attr.class "mr-3" ]
+radioOption : String -> String -> Bool -> Msg -> Html.Html Msg
+radioOption name label checked msg =
+    Html.label [ Attr.class "seg-option" ]
         [ Html.input
             [ Attr.type_ "radio"
             , Attr.name name
+            , Attr.class "seg-input"
             , Attr.checked checked
             , Events.onCheck (\_ -> msg)
             ]
             []
-        , Html.text label
+        , Html.span [] [ Html.text label ]
         ]
 
 
 checkLabel : String -> Bool -> Msg -> Html.Html Msg
 checkLabel label value msg =
-    Html.label [ Attr.class "flex items-center gap-2" ]
+    Html.label [ Attr.class "chk" ]
         [ Html.input
             [ Attr.type_ "checkbox"
             , Attr.checked value
             , Events.onCheck (\_ -> msg)
             ]
             []
-        , Html.text label
+        , Html.span [] [ Html.text label ]
         ]
 
 
-rateLineView : List RateLine -> Html.Html Msg
-rateLineView lines =
-    Html.div []
-        [ Html.h2 [ Attr.class "text-sm font-medium" ] [ Html.text "測定線" ]
-        , Html.ul [ Attr.class "mt-1 space-y-1" ]
-            (List.indexedMap
-                (\i line ->
-                    Html.li [ Attr.class "flex items-center gap-2" ]
-                        [ Html.span [] [ Html.text (String.fromInt (i + 1) ++ "  " ++ RateLine.label line) ]
-                        , Html.button
-                            [ Attr.type_ "button"
-                            , Attr.class "text-sm text-blue-800 underline"
-                            , Events.onClick (DeleteRateLine line.id)
+stageView : ViewModel -> Html.Html Msg
+stageView model =
+    let
+        rows =
+            Array.length model.measurement.rows
+
+        verticalLayout =
+            model.settings.orientation == Vertical
+                && (rows > 0 || model.measurement.phase == Armed)
+
+        class =
+            "stage" ++ (if verticalLayout then " v" else "")
+    in
+    Html.main_ [ Attr.id "stage", Attr.class class ]
+        [ paperView model rows
+        , underView model
+        ]
+
+
+paperView : ViewModel -> Int -> Html.Html Msg
+paperView model rows =
+    if rows > 0 then
+        Html.div
+            [ Attr.id "graph-scroll"
+            , Attr.class "paper"
+            , Attr.attribute "tabindex" "0"
+            , Attr.attribute "aria-label" "グラフ"
+            ]
+            [ Html.div [ Attr.class "relative inline-block" ]
+                [ Graph.view
+                    model.title
+                    model.settings
+                    model.measurement
+                    model.rateLines
+                    model.selectedRateLineId
+                    model.previewLine
+                , Html.div
+                    [ Attr.id "graph-overlay"
+                    , Attr.class "absolute inset-0"
+                    , Attr.style "cursor" "crosshair"
+                    , Attr.style "touch-action" "none"
+                    , Events.on "pointerdown" (pointerDecoder PointerDown)
+                    , Events.on "pointermove" (pointerDecoder PointerMove)
+                    , Events.on "pointerup" (Json.Decode.succeed PointerUp)
+                    , Events.on "pointercancel" (Json.Decode.succeed PointerUp)
+                    ]
+                    []
+                ]
+            ]
+
+    else if model.measurement.phase == Armed then
+        Html.div
+            [ Attr.id "paper"
+            , Attr.class "paper waiting-paper"
+            , Attr.attribute "tabindex" "0"
+            , Attr.attribute "aria-label" "グラフ"
+            ]
+            [ Html.div [ Attr.class "relative inline-block" ]
+                [ Graph.view
+                    model.title
+                    model.settings
+                    model.measurement
+                    model.rateLines
+                    model.selectedRateLineId
+                    Nothing
+                ]
+            ]
+
+    else
+        Html.div [ Attr.id "instructions", Attr.class "paper" ]
+            [ Html.div [ Attr.class "steps" ]
+                [ Html.h3 [] [ Html.text "測定の手順" ]
+                , Html.ol []
+                    [ Html.li [] [ Html.span [] [ Html.text "時計をWT-2000にセットします。" ] ]
+                    , Html.li [] [ Html.span [] [ Html.text "［測定待機］を押します。初めてのときは、接続するポートを選びます。" ] ]
+                    , Html.li []
+                        [ Html.span []
+                            [ Html.text "WT-2000で『タイムグラフ』を選び、"
+                            , Html.span [ Attr.class "knob", Attr.attribute "aria-hidden" "true" ] []
+                            , Html.text "赤ボタンを押します。"
                             ]
-                            [ Html.text "削除" ]
                         ]
-                )
-                lines
+                    ]
+                ]
+            ]
+
+
+pointerDecoder : (Float -> Float -> Msg) -> Json.Decode.Decoder Msg
+pointerDecoder construct =
+    Json.Decode.map2 construct
+        (Json.Decode.field "offsetX" Json.Decode.float)
+        (Json.Decode.field "offsetY" Json.Decode.float)
+
+
+underView : ViewModel -> Html.Html Msg
+underView model =
+    Html.div [ Attr.class "under" ]
+        [ instrumentView model
+        , rateLineView model.rateLines model.selectedRateLineId
+        , optionsView model
+        ]
+
+
+selectedRateLine : ViewModel -> Maybe RateLine
+selectedRateLine model =
+    case model.selectedRateLineId of
+        Nothing ->
+            Nothing
+
+        Just id ->
+            List.head (List.filter (\l -> l.id == id) model.rateLines)
+
+
+instrumentView : ViewModel -> Html.Html Msg
+instrumentView model =
+    let
+        selected =
+            selectedRateLine model
+
+        angle =
+            Instrument.needleAngle selected
+
+        value =
+            Instrument.valueText selected
+
+        hasLine =
+            selected /= Nothing
+
+        unitVisible =
+            hasLine && value /= "—"
+
+        label =
+            Instrument.screenReaderText selected
+    in
+    Html.div
+        [ Attr.id "dial"
+        , Attr.class "dialbox"
+        , Attr.attribute "role" "img"
+        , Attr.attribute "aria-label" label
+        ]
+        [ Svg.svg
+            [ A.viewBox "0 0 210 200"
+            , Attr.attribute "aria-hidden" "true"
+            ]
+            ([ Svg.circle
+                [ A.cx "105"
+                , A.cy "100"
+                , A.r "98"
+                , A.fill "#ffffff"
+                ]
+                []
+             ]
+                ++ dialTicks
+                ++ needleNodes angle
+                ++ [ Svg.circle
+                        [ A.cx "105"
+                        , A.cy "100"
+                        , A.r "7"
+                        , A.fill "#b0143a"
+                        , A.stroke "#1c3767"
+                        , A.strokeWidth "2.5"
+                        ]
+                        []
+                   ]
+                ++ valueNodes value hasLine unitVisible
             )
+        ]
+
+
+dialTicks : List (Svg.Svg Msg)
+dialTicks =
+    let
+        values =
+            List.map (\i -> i * 5) (List.range -12 12)
+
+        tick v =
+            let
+                big =
+                    modBy 20 (abs v) == 0
+
+                ( x1, y1 ) =
+                    dialPoint v 92
+
+                ( x2, y2 ) =
+                    dialPoint v
+                        (if big then
+                            78
+
+                         else
+                            85
+                        )
+
+                color =
+                    if v > 0 then
+                        "#b0143a"
+
+                    else if v < 0 then
+                        "#1c3767"
+
+                    else
+                        "#17212d"
+            in
+            Svg.line
+                [ A.x1 (String.fromFloat x1)
+                , A.y1 (String.fromFloat y1)
+                , A.x2 (String.fromFloat x2)
+                , A.y2 (String.fromFloat y2)
+                , A.stroke color
+                , A.strokeWidth
+                    (if big then
+                        "2.5"
+
+                     else
+                        "1.2"
+                    )
+                ]
+                []
+                :: (if big then
+                        let
+                            ( lx, ly ) =
+                                dialPoint v 64
+                        in
+                        [ Svg.text_
+                            [ A.x (String.fromFloat lx)
+                            , A.y (String.fromFloat (ly + 5))
+                            , A.textAnchor "middle"
+                            , A.fontSize "14"
+                            , A.fill "#17212d"
+                            , A.fontFamily "DIN Alternate, Bahnschrift, sans-serif"
+                            ]
+                            [ Svg.text (dialLabel v) ]
+                        ]
+
+                    else
+                        []
+                   )
+    in
+    List.concatMap tick values
+
+
+dialPoint : Int -> Float -> ( Float, Float )
+dialPoint value radius =
+    let
+        angle =
+            toFloat value * 2 * pi / 180
+    in
+    ( 105 + radius * sin angle, 100 - radius * cos angle )
+
+
+dialLabel : Int -> String
+dialLabel value =
+    if value > 0 then
+        "+" ++ String.fromInt value
+
+    else if value < 0 then
+        "−" ++ String.fromInt (abs value)
+
+    else
+        "0"
+
+
+needleNodes : Maybe Float -> List (Svg.Svg Msg)
+needleNodes maybeAngle =
+    case maybeAngle of
+        Nothing ->
+            []
+
+        Just angle ->
+            [ Svg.g
+                [ Attr.attribute "data-needle" "true"
+                , A.transform ("rotate(" ++ String.fromFloat angle ++ " 105 100)")
+                ]
+                [ Svg.path
+                    [ A.d "M105 18l4.5 70-4.5 34-4.5-34z"
+                    , A.fill "#1c3767"
+                    ]
+                    []
+                ]
+            ]
+
+
+valueNodes : String -> Bool -> Bool -> List (Svg.Svg Msg)
+valueNodes value hasLine unitVisible =
+    [ Svg.text_
+        [ A.id "instrument-value"
+        , A.x "105"
+        , A.y
+            (if hasLine then
+                "158"
+
+             else
+                "154"
+            )
+        , A.textAnchor "middle"
+        , A.fontSize
+            (if hasLine then
+                "29"
+
+             else
+                "12.5"
+            )
+        , A.fill "#17212d"
+        , A.fontFamily "DIN Alternate, Bahnschrift, Avenir Next, sans-serif"
+        ]
+        [ Svg.text value ]
+    ]
+        ++ (if unitVisible then
+                [ Svg.text_
+                    [ A.x "105"
+                    , A.y "177"
+                    , A.textAnchor "middle"
+                    , A.fontSize "13"
+                    , A.fill "#465463"
+                    ]
+                    [ Svg.text "秒/日" ]
+                ]
+
+            else
+                []
+           )
+
+
+rateLineView : List RateLine -> Maybe Int -> Html.Html Msg
+rateLineView lines selectedId =
+    Html.aside [ Attr.class "lines", Attr.attribute "aria-label" "測定線" ]
+        [ Html.h3 [] [ Html.text "測定線" ]
+        , if List.isEmpty lines then
+            Html.p [ Attr.class "lines-empty" ]
+                [ Html.text "グラフの上をドラッグすると線が引けて、日差を読み取れます。" ]
+
+          else
+            Html.ul [ Attr.id "rate-lines", Attr.class "lines-list" ]
+                (List.indexedMap
+                    (\i line ->
+                        let
+                            value =
+                                Instrument.valueText (Just line)
+
+                            selected =
+                                Just line.id == selectedId
+                        in
+                        Html.li []
+                            [ Html.button
+                                [ Attr.type_ "button"
+                                , Attr.class "pick"
+                                , Attr.attribute "aria-pressed"
+                                    (if selected then
+                                        "true"
+
+                                     else
+                                        "false"
+                                    )
+                                , Events.onClick (SelectRateLine line.id)
+                                ]
+                                [ Html.span [ Attr.class "line-index" ] [ Html.text (String.fromInt (i + 1)) ]
+                                , Html.b [] [ Html.text value ]
+                                , if value /= "—" then
+                                    Html.span [] [ Html.text "秒/日" ]
+
+                                  else
+                                    Html.text ""
+                                ]
+                            , Html.button
+                                [ Attr.type_ "button"
+                                , Attr.class "link"
+                                , Attr.attribute "aria-label" ("測定線" ++ String.fromInt (i + 1) ++ "を削除")
+                                , Events.onClick (DeleteRateLine line.id)
+                                ]
+                                [ Html.text "削除" ]
+                            ]
+                    )
+                    lines
+                )
         , Html.button
             [ Attr.type_ "button"
-            , Attr.class "mt-1 text-sm text-blue-800 underline disabled:opacity-50"
+            , Attr.class "link"
             , Attr.disabled (List.isEmpty lines)
             , Events.onClick DeleteAllRateLines
             ]
             [ Html.text "すべて削除" ]
+        ]
+
+
+optionsView : ViewModel -> Html.Html Msg
+optionsView model =
+    Html.div [ Attr.class "opts" ]
+        [ checkLabel "終了を通知" model.settings.notifyFinish ToggleNotifyFinish
+        , checkLabel "自動接続" model.settings.autoConnect ToggleAutoConnect
+        , Html.label [ Attr.class "print-pos" ]
+            [ Html.span [] [ Html.text "印刷位置" ]
+            , Html.select
+                [ Events.onInput (\v -> SetPrintPosition (printPositionFromString v)) ]
+                [ Html.option [ Attr.value "left", Attr.selected (model.settings.printPosition == LeftOrTop) ] [ Html.text "左または上" ]
+                , Html.option [ Attr.value "center", Attr.selected (model.settings.printPosition == Center) ] [ Html.text "中央" ]
+                , Html.option [ Attr.value "right", Attr.selected (model.settings.printPosition == RightOrBottom) ] [ Html.text "右または下" ]
+                ]
+            ]
+        , captureView model
         ]
 
 
@@ -524,28 +1136,55 @@ captureView model =
         replayAllowed =
             not model.playing
                 && (model.connection == Disconnected || model.connection == Unsupported)
+
+        percent =
+            clamp 0 100 (toFloat model.captureBytes * 100 / 4194304)
+
+        full =
+            model.captureFull || model.captureBytes >= 4194304
     in
-    Html.details [ Attr.class "rounded border px-3 py-2" ]
-        [ Html.summary [] [ Html.text "生データ" ]
-        , Html.div [ Attr.class "mt-2 space-y-2 text-sm" ]
-            [ Html.p []
-                [ Html.text
-                    (String.fromInt model.captureBytes
-                        ++ " バイト"
-                        ++ (if model.captureFull then
-                                "（上限）"
+    Html.details [ Attr.id "raw-data", Attr.class "raw" ]
+        [ Html.summary []
+            [ Html.text "生データ（"
+            , Html.span [ Attr.id "raw-size" ] [ Html.text (formatCaptureSize model.captureBytes) ]
+            , Html.text "）"
+            ]
+        , Html.div [ Attr.class "raw-body" ]
+            [ Html.div
+                [ Attr.id "raw-meter"
+                , Attr.class
+                    ("meter"
+                        ++ (if full then
+                                " full"
 
                             else
                                 ""
                            )
                     )
+                , Attr.attribute "role" "progressbar"
+                , Attr.attribute "aria-label" "生データの使用量"
+                , Attr.attribute "aria-valuemin" "0"
+                , Attr.attribute "aria-valuemax" "4194304"
+                , Attr.attribute "aria-valuenow" (String.fromInt model.captureBytes)
                 ]
-            , Html.div [ Attr.class "flex gap-2" ]
-                [ Html.button [ Attr.type_ "button", Attr.class btnClass, Events.onClick SaveCapturePressed ] [ Html.text "保存" ]
-                , Html.button [ Attr.type_ "button", Attr.class btnClass, Events.onClick ClearCapturePressed ] [ Html.text "消去" ]
+                [ Html.i [ Attr.style "width" (String.fromFloat percent ++ "%") ] [] ]
+            , Html.p [ Attr.class "raw-limit" ] [ Html.text "上限 4 MB" ]
+            , Html.div [ Attr.class "btns" ]
+                [ Html.button
+                    [ Attr.type_ "button"
+                    , Attr.class "plain"
+                    , Events.onClick SaveCapturePressed
+                    ]
+                    [ Html.text "保存" ]
+                , Html.button
+                    [ Attr.type_ "button"
+                    , Attr.class "plain"
+                    , Events.onClick ClearCapturePressed
+                    ]
+                    [ Html.text "消去" ]
                 ]
-            , Html.label [ Attr.class "block" ]
-                [ Html.span [] [ Html.text "再生: " ]
+            , Html.label [ Attr.class "replay-label" ]
+                [ Html.span [] [ Html.text "ファイルを再生" ]
                 , Html.input
                     [ Attr.type_ "file"
                     , Attr.accept ".bin"
@@ -559,13 +1198,33 @@ captureView model =
                     []
                 ]
             , if model.playing then
-                Html.p [ Attr.class "text-gray-700" ] [ Html.text "再生中…" ]
+                Html.p [ Attr.class "raw-playing" ] [ Html.text "再生中…" ]
 
               else
                 Html.text ""
-            , Html.p [ Attr.class "text-xs text-gray-700" ] [ Html.text "再生は切断中のみ。" ]
+            , Html.p [ Attr.class "raw-hint" ] [ Html.text "再生は切断中のみ。" ]
             ]
         ]
+
+
+formatCaptureSize : Int -> String
+formatCaptureSize bytes =
+    if bytes < 1024 then
+        String.fromInt bytes ++ " バイト"
+
+    else
+        String.fromInt (round (toFloat bytes / 1024)) ++ " KB"
+
+
+noRowsButton : String -> Bool -> Msg -> Html.Html Msg
+noRowsButton label disabled msg =
+    Html.button
+        [ Attr.type_ "button"
+        , Attr.class "out-btn"
+        , Attr.disabled disabled
+        , Events.onClick msg
+        ]
+        [ Html.text label ]
 
 
 printArea : ViewModel -> Html.Html Msg
@@ -617,64 +1276,9 @@ printPositionFromString s =
             Center
 
 
-connectionText : Connection -> String
-connectionText c =
-    case c of
-        Unsupported ->
-            "未対応"
-
-        Disconnected ->
-            "未接続"
-
-        Connecting ->
-            "接続中…"
-
-        Connected ->
-            "● 接続中"
-
-        Disconnecting ->
-            "切断中…"
-
-
-phaseText : Phase -> String
-phaseText phase =
-    case phase of
-        Idle ->
-            "待機していません"
-
-        Armed ->
-            "測定待機中 – WT-2000の赤ボタンを押してください"
-
-        Measuring ->
-            "測定中"
-
-        Ended Completed ->
-            "測定終了"
-
-        Ended StoppedEarly ->
-            "途中終了"
-
-        Ended StoppedInApp ->
-            "アプリで終了"
-
-        Ended TimedOut ->
-            "時間切れ"
-
-        Ended ConnectionLost ->
-            "切断により中断"
-
-        Ended ReplayEnded ->
-            "再生終了"
-
-
 formatElapsed : Int -> String
 formatElapsed seconds =
     String.fromInt (seconds // 60) ++ ":" ++ String.padLeft 2 '0' (String.fromInt (modBy 60 seconds))
-
-
-formatPointCount : Int -> String
-formatPointCount rows =
-    formatWithCommas (rows * 8)
 
 
 formatWithCommas : Int -> String
@@ -684,8 +1288,3 @@ formatWithCommas n =
 
     else
         formatWithCommas (n // 1000) ++ "," ++ String.padLeft 3 '0' (String.fromInt (modBy 1000 n))
-
-
-btnClass : String
-btnClass =
-    "rounded border bg-white px-3 py-1 hover:bg-gray-50 disabled:opacity-50"
