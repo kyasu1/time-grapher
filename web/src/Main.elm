@@ -604,9 +604,20 @@ handleFromJs fromJs model =
                 )
 
             else
-                ( { model | measurement = Measurement.addWarning warning model.measurement }
-                , Cmd.none
-                )
+                case model.measurement.phase of
+                    Ended _ ->
+                        if code == "serial-error" then
+                            ( model, Cmd.none )
+
+                        else
+                            ( { model | pendingWarnings = mergeWarnings model.pendingWarnings [ warning ] }
+                            , Cmd.none
+                            )
+
+                    _ ->
+                        ( { model | measurement = Measurement.addWarning warning model.measurement }
+                        , Cmd.none
+                        )
 
         TextDecoded id text ->
             if id == model.currentMeasurementId then

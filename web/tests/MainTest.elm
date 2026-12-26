@@ -268,4 +268,60 @@ suite =
                 Expect.equal
                     ( [], Ended StoppedEarly )
                     ( afterLateData.measurement.warnings, afterLateData.measurement.phase )
+        , Test.test "Ended で届いた serial-error は無視され、次の測定にも残らない" <|
+            \_ ->
+                let
+                    ended =
+                        measuring startModel
+                            |> step (FromJs (Bytes endBytes))
+
+                    afterBreak =
+                        step (FromJs (SerialWarning "serial-error")) ended
+
+                    nextStarted =
+                        afterBreak
+                            |> step WaitPressed
+                            |> step (FromJs (Bytes rowBytes))
+                in
+                Expect.equal
+                    ( ended.measurement, False, Measuring )
+                    ( afterBreak.measurement
+                    , List.any (\w -> w.code == "serial-error") nextStarted.measurement.warnings
+                    , nextStarted.measurement.phase
+                    )
+        , Test.test "Ended で届いた signals-failed は終了結果を変えず次の測定に引き継がれる" <|
+            \_ ->
+                let
+                    ended =
+                        measuring startModel
+                            |> step (FromJs (Bytes endBytes))
+
+                    afterSignal =
+                        step (FromJs (SerialWarning "signals-failed")) ended
+
+                    nextStarted =
+                        afterSignal
+                            |> step WaitPressed
+                            |> step (FromJs (Bytes rowBytes))
+                in
+                Expect.equal
+                    ( ended.measurement, Measuring, True )
+                    ( afterSignal.measurement
+                    , nextStarted.measurement.phase
+                    , List.any (\w -> w.code == "signals-failed") nextStarted.measurement.warnings
+                    )
+        , Test.test "Idle と Measuring で届いた serial-error は測定の警告になる" <|
+            \_ ->
+                let
+                    idleWarn =
+                        step (FromJs (SerialWarning "serial-error")) startModel
+
+                    measuringWarn =
+                        step (FromJs (SerialWarning "serial-error")) (measuring startModel)
+                in
+                Expect.equal
+                    ( True, True )
+                    ( List.any (\w -> w.code == "serial-error") idleWarn.measurement.warnings
+                    , List.any (\w -> w.code == "serial-error") measuringWarn.measurement.warnings
+                    )
         ]
