@@ -405,3 +405,42 @@ test('375行で終了部を受けると測定終了、終了部のない再生�
   await expect(page.locator('#phase-status')).toHaveText('再生終了', { timeout: 20_000 });
   await expect(page.locator('#point-count')).toHaveText('80 / 3,000 打点');
 });
+
+test('IME変換中のEnter/Escapeでは保存欄を閉じたり保存したりしない', async ({ page }) => {
+  await openApp(page);
+  await replay(page, fixture('rate0.bin'));
+  await openSaveDialog(page);
+  const input = page.locator('#save-filename');
+  await input.fill('にほん');
+  let downloaded = false;
+  page.on('download', () => {
+    downloaded = true;
+  });
+
+  await input.evaluate((el) => {
+    el.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        isComposing: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await page.waitForTimeout(200);
+  await expect(page.locator('#save-filename')).toBeVisible();
+  expect(downloaded).toBe(false);
+
+  await input.evaluate((el) => {
+    el.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        isComposing: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await page.waitForTimeout(200);
+  await expect(page.locator('#save-filename')).toBeVisible();
+});

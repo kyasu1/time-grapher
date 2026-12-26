@@ -19,6 +19,13 @@ rowBytes =
         ++ [ 0x1D, 0x2F, 0x00 ]
 
 
+badRowBytes : List Int
+badRowBytes =
+    [ 0x1D, 0x2A, 0x31, 0x01 ]
+        ++ List.repeat 384 0
+        ++ [ 0x1D, 0x2F, 0x00 ]
+
+
 endBytes : List Int
 endBytes =
     [ 0x1D, 0x2F, 0x00, 0x1B, 0x40, 0x41, 0x00, 0x0A ]
@@ -232,4 +239,33 @@ suite =
                         { phase = Ended StoppedEarly, rows = Array.empty, condition = "F=0.0", warnings = [] }
                         True
                     )
+        , Test.test "Armed中の警告は新測定に引き継がれる" <|
+            \_ ->
+                let
+                    started =
+                        startModel
+                            |> connected
+                            |> armed
+                            |> step (FromJs (SerialWarning "serial-error"))
+                            |> step (FromJs (Bytes badRowBytes))
+                in
+                Expect.equal
+                    ( Measuring, True, True )
+                    ( started.measurement.phase
+                    , List.any (\w -> w.code == "serial-error") started.measurement.warnings
+                    , List.any (\w -> w.code == "row-header") started.measurement.warnings
+                    )
+        , Test.test "Ended の結果は終了後に届いたプロトコル警告で変わらない" <|
+            \_ ->
+                let
+                    ended =
+                        measuring startModel
+                            |> step (FromJs (Bytes endBytes))
+
+                    afterLateData =
+                        step (FromJs (Bytes badRowBytes)) ended
+                in
+                Expect.equal
+                    ( [], Ended StoppedEarly )
+                    ( afterLateData.measurement.warnings, afterLateData.measurement.phase )
         ]

@@ -57,6 +57,7 @@ type alias Model =
     , errors : List String
     , anyBeats : Bool
     , pendingArm : Bool
+    , pendingWarnings : List Warning
     }
 
 
@@ -123,6 +124,7 @@ initModel flags =
             , errors = []
             , anyBeats = False
             , pendingArm = False
+            , pendingWarnings = []
             }
     in
     if flags.serialSupported && flags.grantedPortCount == 1 && settings.autoConnect then
@@ -168,6 +170,7 @@ viewModel m =
     , noBeats = showNoBeats m.measurement m.anyBeats
     , elapsedSeconds = elapsedSeconds
     , previewLine = previewLine
+    , warnings = mergeWarnings m.measurement.warnings m.pendingWarnings
     }
 
 
@@ -436,7 +439,12 @@ waitPressed model =
     else
         case model.measurement.phase of
             Armed ->
-                ( { model | measurement = Measurement.disarm model.measurement, stale = False, dragState = NotDragging }
+                ( { model
+                    | measurement = Measurement.disarm model.measurement
+                    , stale = False
+                    , dragState = NotDragging
+                    , pendingWarnings = []
+                  }
                 , Cmd.none
                 )
 
@@ -506,6 +514,7 @@ resetModel model =
         , currentMeasurementId = 0
         , anyBeats = False
         , pendingArm = False
+        , pendingWarnings = []
       }
     , Ports.toJs (Ports.encodeSetDocumentTitle (tabTitle model.title))
     )
@@ -585,9 +594,19 @@ handleFromJs fromJs model =
             )
 
         SerialWarning code ->
-            ( { model | measurement = Measurement.addWarning { code = code, count = 1 } model.measurement }
-            , Cmd.none
-            )
+            let
+                warning =
+                    { code = code, count = 1 }
+            in
+            if model.pendingArm || model.measurement.phase == Armed then
+                ( { model | pendingWarnings = mergeWarnings model.pendingWarnings [ warning ] }
+                , Cmd.none
+                )
+
+            else
+                ( { model | measurement = Measurement.addWarning warning model.measurement }
+                , Cmd.none
+                )
 
         TextDecoded id text ->
             if id == model.currentMeasurementId then
@@ -725,12 +744,17 @@ applyEventToModel event model cmds =
                         measurement =
                             Measurement.applyEvent (RowReceived bytes) model.measurement
 
+                        seededMeasurement =
+                            { measurement
+                                | warnings = mergeWarnings measurement.warnings model.pendingWarnings
+                            }
+
                         cancelSave =
                             model.saveDialog /= Nothing
 
                         m2 =
                             { model
-                                | measurement = measurement
+                                | measurement = seededMeasurement
                                 , nextMeasurementId = id + 1
                                 , currentMeasurementId = id
                                 , rateLines = []
@@ -740,6 +764,7 @@ applyEventToModel event model cmds =
                                 , anyBeats = Measurement.rowHasBeats bytes
                                 , saveDialog = Nothing
                                 , dragState = NotDragging
+                                , pendingWarnings = []
                                 , notice =
                                     if cancelSave then
                                         Just "新しい測定が始まったため、保存を中止しました"
@@ -814,9 +839,19 @@ applyEventToModel event model cmds =
                     ( model, cmds )
 
         ProtocolWarning warning ->
-            ( { model | measurement = Measurement.applyEvent (ProtocolWarning warning) model.measurement }
-            , cmds
-            )
+            case model.measurement.phase of
+                Armed ->
+                    ( { model | pendingWarnings = mergeWarnings model.pendingWarnings [ warning ] }
+                    , cmds
+                    )
+
+                Measuring ->
+                    ( { model | measurement = Measurement.applyEvent (ProtocolWarning warning) model.measurement }
+                    , cmds
+                    )
+
+                _ ->
+                    ( model, cmds )
 
 
 applyEndedNotice : Model -> ( Model, List (Cmd Msg) )
@@ -984,6 +1019,7 @@ startReplay bytes model =
             , finishNotice = Nothing
             , notice = Nothing
             , pendingArm = False
+            , pendingWarnings = []
           }
         , Ports.toJs (Ports.encodeSetDocumentTitle (tabTitle model.title))
         )
@@ -1252,6 +1288,28 @@ showNoBeats measurement anyBeats =
 
         _ ->
             False
+
+
+mergeWarnings : List Warning -> List Warning -> List Warning
+mergeWarnings first second =
+    List.foldl
+        (\w acc ->
+            if List.any (\x -> x.code == w.code) acc then
+                List.map
+                    (\x ->
+                        if x.code == w.code then
+                            { x | count = x.count + w.count }
+
+                        else
+                            x
+                    )
+                    acc
+
+            else
+                acc ++ [ w ]
+        )
+        first
+        second
 
 
 bytesToList : Bytes.Bytes -> List Int

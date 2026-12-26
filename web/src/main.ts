@@ -173,7 +173,7 @@ document.addEventListener('focusin', (e) => {
 
 // ショートカットと、測定線ハンドル上の矢印キーの既定動作を抑止する。
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
     const cancel = document.getElementById('save-cancel');
     if (cancel instanceof HTMLButtonElement) {
       e.preventDefault();

@@ -9,7 +9,7 @@ import Html.Events as Events
 import Json.Decode
 import Msg exposing (Msg(..), SaveDialog)
 import RateLine
-import Types exposing (Connection(..), EndReason(..), Measurement, Orientation(..), Phase(..), PrintPosition(..), RateLine, Settings)
+import Types exposing (Connection(..), EndReason(..), Measurement, Orientation(..), Phase(..), PrintPosition(..), RateLine, Settings, Warning)
 
 
 type alias ViewModel =
@@ -30,6 +30,7 @@ type alias ViewModel =
     , noBeats : Bool
     , elapsedSeconds : Maybe Int
     , previewLine : Maybe RateLine
+    , warnings : List Warning
     }
 
 
@@ -47,7 +48,7 @@ view model =
                        , armedWithGraphView model
                        , noticeView model.notice
                        , finishNoticeView model.finishNotice
-                       , warningView model.measurement
+                       , warningView model.warnings
                        , errorView model.errors
                        ]
                 )
@@ -310,15 +311,15 @@ finishNoticeView maybeNotice =
             Html.text ""
 
 
-warningView : Measurement -> Html.Html Msg
-warningView m =
-    if List.isEmpty m.warnings then
+warningView : List Warning -> Html.Html Msg
+warningView warnings =
+    if List.isEmpty warnings then
         Html.text ""
 
     else
         let
             total =
-                List.sum (List.map .count m.warnings)
+                List.sum (List.map .count warnings)
         in
         Html.details [ Attr.class "rounded border bg-white px-3 py-2" ]
             [ Html.summary [] [ Html.text ("警告 (" ++ String.fromInt total ++ "件)") ]
@@ -328,7 +329,7 @@ warningView m =
                         Html.li []
                             [ Html.text (Graph.errorText w.code ++ " ×" ++ String.fromInt w.count) ]
                     )
-                    m.warnings
+                    warnings
                 )
             ]
 
@@ -374,18 +375,23 @@ saveDialogView dialog =
 
 saveKeyDecoder : Json.Decode.Decoder Msg
 saveKeyDecoder =
-    Json.Decode.field "key" Json.Decode.string
-        |> Json.Decode.map
-            (\key ->
-                if key == "Enter" then
-                    SaveDialogConfirmed
+    Json.Decode.map3
+        (\key composing keyCode ->
+            if composing || keyCode == 229 then
+                NoOp
 
-                else if key == "Escape" then
-                    SaveDialogCancelled
+            else if key == "Enter" then
+                SaveDialogConfirmed
 
-                else
-                    NoOp
-            )
+            else if key == "Escape" then
+                SaveDialogCancelled
+
+            else
+                NoOp
+        )
+        (Json.Decode.field "key" Json.Decode.string)
+        (Json.Decode.oneOf [ Json.Decode.field "isComposing" Json.Decode.bool, Json.Decode.succeed False ])
+        (Json.Decode.oneOf [ Json.Decode.field "keyCode" Json.Decode.int, Json.Decode.succeed 0 ])
 
 
 sidebar : ViewModel -> Html.Html Msg
