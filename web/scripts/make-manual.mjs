@@ -493,20 +493,12 @@ async function captureCompletedScreens(browser, baseUrl, completedStream) {
 
   await page.locator('#raw-data summary').click();
   await settle(page);
-  const rawBox = await page.locator('#raw-data').boundingBox();
-  const replayLabelBox = await page.locator('#raw-data .replay-label span').boundingBox();
-  if (!rawBox || !replayLabelBox) throw new Error('raw data panel not found');
-  await parkMouse(page);
-  await page.screenshot({
-    path: join(imagesDir, 'raw-data.png'),
-    clip: {
-      x: rawBox.x,
-      y: rawBox.y,
-      width: rawBox.width,
-      height: replayLabelBox.y + replayLabelBox.height - rawBox.y + 4,
-    },
-    animations: 'disabled',
+  // ヘッドレス Chromium のネイティブ file input は英語表示になるため、
+  // 撮影時だけ非表示にして、［ファイルを再生］の見出しと案内文まで写す。
+  await page.addStyleTag({
+    content: '#raw-data input[type="file"] { display: none !important; }',
   });
+  await screenshotElement(page, '#raw-data', 'raw-data.png');
 
   await page.evaluate(() => {
     const scroll = document.getElementById('graph-scroll');
@@ -595,12 +587,19 @@ async function captureCompletedScreens(browser, baseUrl, completedStream) {
 
 function checkBracketedUiText() {
   const html = readFileSync(htmlPath, 'utf8');
-  const source = readdirSync(srcDir)
+  const literals = readdirSync(srcDir)
     .filter((name) => name.endsWith('.elm'))
-    .map((name) => readFileSync(join(srcDir, name), 'utf8'))
-    .join('\n');
-  const matches = [...html.matchAll(/［([^［］]+)］/g)].map((m) => m[1]);
-  const missing = [...new Set(matches)].filter((text) => !source.includes(text));
+    .flatMap((name) =>
+      [...readFileSync(join(srcDir, name), 'utf8').matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(
+        (match) => match[1],
+      ),
+    );
+  const matches = [...html.matchAll(/［([^［］]+)］/g)]
+    .map((m) => m[1].trim())
+    .filter((text) => text.length > 0);
+  const missing = [
+    ...new Set(matches),
+  ].filter((text) => !literals.some((literal) => literal.includes(text)));
   if (missing.length > 0) {
     throw new Error(`原稿の［ ］内の文言がアプリのソースにありません: ${missing.join(' / ')}`);
   }

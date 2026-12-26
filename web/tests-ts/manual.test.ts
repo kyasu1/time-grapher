@@ -13,12 +13,19 @@ const srcDir = join(repoDir, 'web', 'src');
 describe('取扱説明書', () => {
   it('本文の［ ］内の文言がアプリのソースにある', () => {
     const html = readFileSync(join(manualDir, 'index.html'), 'utf8');
-    const source = readdirSync(srcDir)
+    const literals = readdirSync(srcDir)
       .filter((name: string) => name.endsWith('.elm'))
-      .map((name: string) => readFileSync(join(srcDir, name), 'utf8'))
-      .join('\n');
-    const bracketed = [...html.matchAll(/［([^［］]+)］/g)].map((match) => match[1]);
-    const missing = [...new Set(bracketed)].filter((text) => !source.includes(text));
+      .flatMap((name: string) =>
+        [...readFileSync(join(srcDir, name), 'utf8').matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(
+          (match) => match[1],
+        ),
+      );
+    const bracketed = [...html.matchAll(/［([^［］]+)］/g)]
+      .map((match) => match[1].trim())
+      .filter((text) => text.length > 0);
+    const missing = [...new Set(bracketed)].filter(
+      (text: string) => !literals.some((literal: string) => literal.includes(text)),
+    );
     expect(missing).toEqual([]);
   });
 

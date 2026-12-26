@@ -44,7 +44,7 @@
     <li><span>7 保存・コピー・印刷</span><span class="pg">8</span></li>
     <li><span>8 表示の設定と生データ</span><span class="pg">9</span></li>
     <li><span>9 困ったとき</span><span class="pg">10</span></li>
-    <li><span>10 付録</span><span class="pg">10</span></li>
+    <li><span>10 付録</span><span class="pg">9–10</span></li>
   </ul>
 
   <div class="quick">
@@ -89,7 +89,7 @@
 
       <h3>アプリの開き方</h3>
       <p><span class="code">web</span>フォルダで次の順に実行します。</p>
-      <ol class="small">
+      <ol>
         <li>初回のみ <span class="code">npm ci</span></li>
         <li>初回と更新後は <span class="code">npm run build</span></li>
         <li>ふだんは <span class="code">npm run preview</span></li>
@@ -103,7 +103,7 @@
       <p class="note">ポートが分からないときは、ケーブルやWT-2000の取扱説明書を確認してください。</p>
 
       <h3>接続の確認</h3>
-      <ul class="small">
+      <ul>
         <li>上部バーの表示が［接続済み］になれば接続できています。</li>
         <li>切るときは［切断］を押します。切れたときは、エラーに［再接続］が出ます。ケーブルを確認して押してください。</li>
       </ul>
@@ -191,6 +191,9 @@
   <div class="callout info">
     <span class="label">画面の広さ</span>横表示では、グラフが画面の幅いっぱいに広がります。縦表示では、左にグラフ、右に計器・測定線・設定が並びます。幅が狭い画面では1列に積まれます。
   </div>
+  <div class="callout info">
+    <span class="label">グラフがないとき</span>グラフの場所に3つの手順が出ます。「時計をWT-2000にセットします。」「［測定待機］を押します。初めてのときは、接続するポートを選びます。」「WT-2000で『タイムグラフ』を選び、赤ボタンを押します。」
+  </div>
   <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>3 / 10</span></footer>
 </section>
 
@@ -269,6 +272,9 @@
 
   <h3>終了したら</h3>
   <p>3,000打点で自動停止するか、上の方法で止めると測定が終わります。終了の理由により、見出しは［測定が終わりました］［途中で終了しました］［アプリで終了しました］［時間切れで終了しました］［切断により中断しました］［再生が終わりました］に変わります。終了後は［次の測定を待機］または［測定待機］が右側の大きなボタンになります。次の測定が始まると、前のグラフと測定線は消えます。残すなら先に［保存］で保存してください。</p>
+  <div class="callout info">
+    <span class="label">測定中</span>帯は濃い青になり、見出しが［測定しています］に変わります。経過時間と打点数が表示され、進み具合の線が伸びます。打点が10秒以上届かないときは、時計が外れていないか確認する案内が出ます。
+  </div>
   <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>5 / 10</span></footer>
 </section>
 
@@ -314,7 +320,7 @@
       <img src="images/dial.png" alt="日差 +13.0 秒/日 を示す計器">
       <figcaption>計器。針と数字が選んだ線の日差を示します。</figcaption>
     </figure>
-    <figure class="figure" style="width:64mm">
+    <figure class="figure" style="width:82mm">
       <img src="images/rate-lines.png" alt="測定線の一覧。選んだ線が強調されている">
       <figcaption>測定線の一覧。選んだ線は白地と左の赤い帯で強調されます。</figcaption>
     </figure>
@@ -356,7 +362,7 @@
   </div>
   <figure class="figure" style="width:90mm">
     <img src="images/print-sample.png" alt="印刷の見本。横表示のグラフ">
-    <figcaption>印刷の見本（横表示・中央）。</figcaption>
+    <figcaption>印刷の見本（横表示・中央）。細かい文字は実際の印刷で確認してください。</figcaption>
   </figure>
   <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>8 / 10</span></footer>
 </section>
@@ -386,18 +392,31 @@
     </tbody>
   </table>
   <div class="figure-row">
-    <figure class="figure" style="width:85mm">
+    <figure class="figure" style="width:88mm">
       <img src="images/options.png" alt="設定。終了を通知、自動接続、印刷位置、生データ">
       <figcaption>設定。［終了を通知］［自動接続］［印刷位置］［生データ］。</figcaption>
     </figure>
-    <figure class="figure" style="width:85mm">
+    <figure class="figure" style="width:88mm">
       <img src="images/raw-data.png" alt="生データ。サイズ、使用量の棒、保存、消去、ファイルを再生">
       <figcaption>生データ。見出しに現在のサイズ、中に使用量の棒と［保存］［消去］［ファイルを再生］があります。</figcaption>
     </figure>
   </div>
   <h3>生データ</h3>
-  <p>［生データ］を開くと、受信したデータの大きさと使用量の棒（上限4 MB、満杯は赤）が出ます。［保存］で .bin ファイルとして保存、［消去］で消去、［ファイルを再生］で .bin ファイルを選んで再生します。</p>
-  <p>再生は接続を切ってから行います。再生中は見出しが［生データを再生しています］になり、右側の大きなボタンは押せません。4 MB以下の .bin ファイルを選んでください。再生は表示・保存・印刷に使えます。</p>
+  <p>［生データ］を開くと、受信したデータの大きさと使用量の棒（上限4 MB、満杯は赤）が出ます。［保存］で .bin ファイルとして保存、［消去］で消去、［ファイルを再生］で再生します。</p>
+  <p>再生は接続を切ってから行います。再生中は見出しが［生データを再生しています］になり、右側の大きなボタンは押せません。4 MB以下の .bin ファイルを選んでください。</p>
+  <h3>付録：ショートカット</h3>
+  <table class="table compact">
+    <thead>
+      <tr><th>キー</th><th>動作</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Ctrl+S（macOSは Command+S）</td><td>保存欄を開く</td></tr>
+      <tr><td>Ctrl+P（macOSは Command+P）</td><td>印刷</td></tr>
+      <tr><td>Ctrl+C（macOSは Command+C）</td><td>コピー。入力欄で文字を入力しているときや文字を選択中は通常のコピー</td></tr>
+      <tr><td>行がないときの Ctrl+S と Ctrl+P</td><td>何もしない</td></tr>
+    </tbody>
+  </table>
+
   <footer class="page-footer"><span>Time Grapher 取扱説明書</span><span>9 / 10</span></footer>
 </section>
 
@@ -423,19 +442,6 @@
       <tr><td>［時間切れで終了しました］と案内</td><td>11分を超えた</td><td>WT-2000は左右の2つ（緑と青）を同時押し</td></tr>
       <tr><td>警告（件数）が出る</td><td>通信エラーや行の形式</td><td>折りたたみで内容と回数を確認</td></tr>
       <tr><td>ボタンが押せない</td><td>接続中・切断中・非対応・再生中、またはグラフなし</td><td>接続を待つ／切断して再生／グラフ表示</td></tr>
-    </tbody>
-  </table>
-
-  <h3>付録：ショートカット</h3>
-  <table class="table compact">
-    <thead>
-      <tr><th>キー</th><th>動作</th></tr>
-    </thead>
-    <tbody>
-      <tr><td>Ctrl+S（macOSは Command+S）</td><td>保存欄を開く</td></tr>
-      <tr><td>Ctrl+P（macOSは Command+P）</td><td>印刷</td></tr>
-      <tr><td>Ctrl+C（macOSは Command+C）</td><td>コピー。入力欄で文字を入力しているときや文字を選択中は通常のコピー</td></tr>
-      <tr><td>行がないときの Ctrl+S と Ctrl+P</td><td>何もしない</td></tr>
     </tbody>
   </table>
 
