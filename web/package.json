@@ -19,8 +19,8 @@
     "e2e": "playwright test"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "author": "Yasuyuki Komatsubara",
+  "license": "MIT",
   "type": "module",
   "private": "true",
   "dependencies": {
