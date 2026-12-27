@@ -23,7 +23,7 @@ export const SERIAL_OPTIONS: {
   xany: false,
 };
 
-function wrapPort(port: SerialPort): OpenedPort {
+export function wrapPort(port: SerialPort): OpenedPort {
   return {
     onData(cb: (bytes: Uint8Array) => void): void {
       port.on('data', (data: Buffer) => {
@@ -32,13 +32,25 @@ function wrapPort(port: SerialPort): OpenedPort {
     },
     onClose(cb: () => void): void {
       let notified = false;
+      let closing = false;
       const notify = () => {
         if (notified) return;
         notified = true;
         cb();
       };
       port.on('close', notify);
-      port.on('error', notify);
+      port.on('error', () => {
+        if (notified || closing) return;
+        if (port.isOpen) {
+          closing = true;
+          port.close(() => {
+            closing = false;
+            notify();
+          });
+        } else {
+          notify();
+        }
+      });
     },
     close(): Promise<void> {
       return new Promise<void>((resolve, reject) => {

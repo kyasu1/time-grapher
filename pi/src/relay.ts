@@ -78,7 +78,7 @@ export class Relay {
     this.now = options.now;
     this.deviceState = options.deviceState;
     this.openTimeoutMs = options.openTimeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS;
-    this.wss = new WebSocketServer({ noServer: true });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
     this.flushTimer = setInterval(() => {
       if (this.closed) return;
       const record = this.log.flush();
@@ -94,6 +94,7 @@ export class Relay {
   }
 
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    socket.on('error', () => {});
     if (this.closed) {
       socket.destroy();
       return;

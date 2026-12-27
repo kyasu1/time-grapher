@@ -72,6 +72,7 @@ export function startServer(options: StartServerOptions): Promise<RunningServer>
     });
 
     server.on('upgrade', (req, socket, head) => {
+      socket.on('error', () => {});
       if (options.refuse?.()) {
         socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
         socket.destroy();
@@ -82,7 +83,7 @@ export function startServer(options: StartServerOptions): Promise<RunningServer>
 
     server.on('error', reject);
 
-    server.listen(options.port, options.host ?? '0.0.0.0', () => {
+    const onListening = () => {
       device!.start();
       const address = server.address();
       const port =
@@ -99,6 +100,11 @@ export function startServer(options: StartServerOptions): Promise<RunningServer>
         },
         dropClients: () => relay.dropClients(),
       });
-    });
+    };
+    if (options.host !== undefined) {
+      server.listen(options.port, options.host, onListening);
+    } else {
+      server.listen(options.port, onListening);
+    }
   });
 }

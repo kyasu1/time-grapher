@@ -4,8 +4,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import { EventEmitter } from 'node:events';
+import type { IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { startServer, type RunningServer } from '../src/server';
-import { isAllowedOrigin } from '../src/relay';
+import { isAllowedOrigin, Relay } from '../src/relay';
+import { ReceiveLog } from '../src/log';
 import { parseServerMessage, type ServerMessage } from '../../web/src/protocol-pi';
 import { FakePortProvider } from './fake-port';
 
@@ -348,6 +354,97 @@ describe('Relay', () => {
       await silent.closed;
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('1 KB を超える長さを宣言したフレームは、本文を送る前に切断される', async () => {
+    const socket = net.connect(server.port, '127.0.0.1');
+    const closed = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('connection was not closed')), 2000);
+      socket.on('close', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      socket.on('error', () => {});
+    });
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve);
+      socket.once('error', reject);
+    });
+    let response = '';
+    let sentHeader = false;
+    socket.on('data', (chunk) => {
+      response += chunk.toString('latin1');
+      if (!sentHeader && response.includes('\r\n\r\n')) {
+        sentHeader = true;
+        const header = Buffer.alloc(10);
+        header[0] = 0x81;
+        header[1] = 0xff;
+        header.writeBigUInt64BE(BigInt(50 * 1024 * 1024), 2);
+        socket.write(header);
+      }
+    });
+    socket.write(
+      `GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: http://localhost\r\n\r\n`,
+    );
+    await closed;
+    expect(sentHeader).toBe(true);
+    expect(response.startsWith('HTTP/1.1 101')).toBe(true);
+  });
+
+  it('host を指定しないときは IPv4 と IPv6 の両方で待ち受ける', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tg-listen-'));
+    await writeFile(join(dir, 'index.html'), '<html><body>ok</body></html>');
+    const srv = await startServer({ port: 0, webRoot: dir, provider: new FakePortProvider(true) });
+    try {
+      const status = (host: string) =>
+        new Promise<number>((resolve, reject) => {
+          http
+            .get({ host, port: srv.port, path: '/' }, (res) => {
+              res.resume();
+              resolve(res.statusCode ?? 0);
+            })
+            .on('error', reject);
+        });
+      expect(await status('127.0.0.1')).toBe(200);
+      expect(await status('::1')).toBe(200);
+    } finally {
+      await srv.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('拒否の応答を書く前に socket の error を受け取れる', async () => {
+    const relay = new Relay({
+      log: new ReceiveLog({ now: () => 0 }),
+      now: () => 0,
+      deviceState: () => 'missing',
+    });
+    try {
+      const written: string[] = [];
+      const fake = new EventEmitter() as EventEmitter & {
+        write: (text: string) => boolean;
+        destroy: () => void;
+      };
+      fake.write = (text: string) => {
+        written.push(text);
+        fake.emit('error', new Error('peer closed'));
+        return true;
+      };
+      fake.destroy = () => {};
+      expect(() =>
+        relay.handleUpgrade(
+          {
+            url: '/ws',
+            headers: { origin: 'http://evil.example', host: 'localhost' },
+          } as IncomingMessage,
+          fake as unknown as Duplex,
+          Buffer.alloc(0),
+        ),
+      ).not.toThrow();
+      expect(written).toEqual(['HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n']);
+    } finally {
+      await relay.close();
     }
   });
 
