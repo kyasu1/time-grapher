@@ -262,7 +262,7 @@ sourceIcon source =
 
 changeSourceViews : ViewModel -> List (Html.Html Msg)
 changeSourceViews model =
-    if model.connection == Unsupported then
+    if model.connection == Unsupported || shownSource model == Nothing then
         []
 
     else
@@ -775,7 +775,7 @@ noticesView model =
     Html.div [ Attr.class "notices" ]
         (saveDialogView model.saveDialog
             ++ unsupportedNoteView model.connection
-            ++ copyNoteView model.copySupported
+            ++ copyNoteView model.copySupported (Array.isEmpty model.measurement.rows)
             ++ errorView model
             ++ warningView model.warnings
             ++ staleView model.stale
@@ -800,9 +800,9 @@ unsupportedNoteView connection =
         []
 
 
-copyNoteView : Bool -> List (Html.Html Msg)
-copyNoteView copySupported =
-    if copySupported then
+copyNoteView : Bool -> Bool -> List (Html.Html Msg)
+copyNoteView copySupported noRows =
+    if copySupported || noRows then
         []
 
     else
@@ -1151,7 +1151,7 @@ paperView model rows =
                 [ Html.h3 [] [ Html.text "測定の手順" ]
                 , Html.ol []
                     [ Html.li [] [ Html.span [] [ Html.text "時計をWT-2000にセットします。" ] ]
-                    , Html.li [] [ Html.span [] [ Html.text "［測定待機］を押します。初めてのときは、接続するポートを選びます。" ] ]
+                    , Html.li [] [ Html.span [] [ Html.text "［測定待機］を押します。初めてのときは、接続先を選びます。" ] ]
                     , Html.li []
                         [ Html.span []
                             [ Html.text "WT-2000で『タイムグラフ』を選び、"

@@ -44,6 +44,8 @@ async function connectionInfo(page: Page) {
     const addressEl = el.querySelector('.conn-address');
     const labelEl = el.querySelector('.conn-label');
     const button = el.querySelector('button:not(#change-source)');
+    const style = getComputedStyle(el);
+    const addressStyle = addressEl ? getComputedStyle(addressEl) : null;
     return {
       source: (sourceEl?.textContent ?? '').trim(),
       address: (addressEl?.textContent ?? '').trim(),
@@ -51,8 +53,31 @@ async function connectionInfo(page: Page) {
       dataSource: el.getAttribute('data-source'),
       dataConnection: el.getAttribute('data-connection'),
       button: button ? (button.textContent ?? '').trim() : null,
+      background: style.backgroundColor,
+      color: style.color,
+      addressColor: addressStyle?.color ?? null,
     };
   });
+}
+
+function parseRgb(color: string): [number, number, number] {
+  const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if (!match) throw new Error(`unexpected color: ${color}`);
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function relativeLuminance(color: string): number {
+  const [r, g, b] = parseRgb(color).map((value) => {
+    const channel = value / 255;
+    return channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(foreground: string, background: string): number {
+  const a = relativeLuminance(foreground);
+  const b = relativeLuminance(background);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
 async function waitForConnection(page: Page, label: string): Promise<void> {
@@ -107,6 +132,42 @@ async function saveWithName(page: Page, name: string): Promise<string> {
   const download = await downloadPromise;
   return download.suggestedFilename();
 }
+
+test('サーバー接続の表示は、すべての状態でアドレスのコントラスト比が4.5以上', async ({
+  page,
+  request,
+}) => {
+  await openApp(page, PI_URL);
+  const seen = new Set<string>();
+  const check = async () => {
+    const info = await connectionInfo(page);
+    expect(info?.address).toBe('timegrapher.test:8099');
+    expect(info?.addressColor).toBe(info?.color);
+    expect(contrastRatio(info!.addressColor!, info!.background!)).toBeGreaterThanOrEqual(4.5);
+    seen.add(info!.dataConnection!);
+  };
+
+  await check();
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await waitForConnection(page, '接続済み');
+  await check();
+
+  await control(request, '/refuse?on=1');
+  await control(request, '/drop');
+  await waitForConnection(page, '再接続しています…');
+  await check();
+  await control(request, '/refuse?on=0');
+  await waitForConnection(page, '接続済み');
+
+  await control(request, '/unplug');
+  await expect(page.locator('#errors')).toContainText(
+    '機器との接続が切れました。ケーブルを確認してください。',
+  );
+  await expect.poll(async () => (await connectionInfo(page))?.dataConnection).toBe('lost');
+  await check();
+
+  expect([...seen].sort()).toEqual(['busy', 'lost', 'off', 'on']);
+});
 
 test('待機して離席しても、再接続後に測定が完了し、再生と同じグラフになる', async ({
   page,
@@ -258,8 +319,22 @@ test('Piから開いた画面では、初回も選択画面が出ず、コピー
   await page.getByRole('button', { name: '切断', exact: true }).click();
   await waitForConnection(page, '未接続');
 
+  const copy = page.getByRole('button', { name: 'コピー', exact: true });
+  await expect(copy).toBeDisabled();
+  await expect(copy).toHaveAttribute(
+    'title',
+    'HTTP接続ではコピーを使えません。［保存］をお使いください。',
+  );
+  await expect(copy).toHaveAttribute('aria-describedby', 'copy-note');
+  await expect(page.locator('#copy-note')).toHaveCount(0);
+
   await replayFile(page, fixture('rate0.bin'));
-  await expect(page.getByRole('button', { name: 'コピー', exact: true })).toBeDisabled();
+  await expect(copy).toBeDisabled();
+  await expect(copy).toHaveAttribute(
+    'title',
+    'HTTP接続ではコピーを使えません。［保存］をお使いください。',
+  );
+  await expect(copy).toHaveAttribute('aria-describedby', 'copy-note');
   await expect(page.locator('#copy-note')).toHaveText(
     'HTTP接続ではコピーを使えません。［保存］をお使いください。',
   );

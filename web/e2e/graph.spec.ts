@@ -1935,18 +1935,23 @@ test('接続先の選択画面はEscで取り消し、接続も記憶もしな�
   expect(await page.evaluate(() => localStorage.getItem('time-grapher.settings'))).toBeNull();
 });
 
-test('［接続先を変更］は接続中は無効で、未接続のときだけ使える', async ({ page }) => {
+test('接続先が未選択のときは［接続］だけ、接続先を選ぶと［接続先を変更］が出る', async ({
+  page,
+}) => {
   await installFakeSerial(page, false);
   await openApp(page);
-  const change = page.locator('#change-source');
-  await expect(change).toBeEnabled();
-  expect(await change.getAttribute('title')).toBeNull();
-  await expect(page.locator('#change-source-hint')).toHaveCount(0);
+  await expect(page.locator('#change-source')).toHaveCount(0);
+  const connection = page.locator('#connection');
+  await expect(connection.locator('button')).toHaveCount(1);
+  await expect(connection.locator('button')).toHaveText('接続');
+  await expect(connection.locator('.conn-label')).toHaveText('接続先は未選択');
 
   await page.getByRole('button', { name: '接続', exact: true }).click();
+  await expect(page.locator('#connect-dialog')).toBeVisible();
   await fakeSerial(page, 'setHoldRequest', true);
   await page.locator('#connect-confirm').click();
   await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続しています…');
+  const change = page.locator('#change-source');
   await expect(change).toBeDisabled();
   await expect(change).toHaveAttribute('title', '切断すると変更できます');
   await expect(change).toHaveAttribute('aria-describedby', 'change-source-hint');
@@ -1969,6 +1974,13 @@ test('［接続先を変更］は接続中は無効で、未接続のときだ�
   await expect(page.locator('input[name="connect-source"][value="usb"]')).toBeChecked();
   await page.locator('#connect-cancel').click();
   await expect(page.locator('#connect-dialog')).toHaveCount(0);
+});
+
+test('グラフがないときの手順は、接続先を選ぶ案内になっている', async ({ page }) => {
+  await openApp(page);
+  await expect(page.locator('#instructions')).toContainText(
+    '［測定待機］を押します。初めてのときは、接続先を選びます。',
+  );
 });
 
 test('測定の帯の見出しと主ボタンが8章の表と一致する（再生）', async ({ page }) => {
