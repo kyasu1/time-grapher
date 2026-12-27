@@ -10,7 +10,7 @@ export type PiConnectionState = 'disconnected' | 'connecting' | 'connected' | 'r
 export interface PiCallbacks {
   onConnection: (state: PiConnectionState, reason: string | null) => void;
   onBytes: (bytes: number[], at: number) => void;
-  onClock: (now: number) => void;
+  onClock: (now: number, lastMeasurement: number | null) => void;
   onError: (code: string) => void;
   onCapture: (bytes: number, full: boolean) => void;
 }
@@ -58,6 +58,8 @@ export class PiSource {
   private helloTimer: ReturnType<typeof setTimeout> | null = null;
   private silenceTimer: ReturnType<typeof setInterval> | null = null;
   private helloReceived = false;
+  private lastMeasurement: number | null = null;
+  private recovering = false;
 
   constructor(capture: Capture, cb: PiCallbacks, createSocket?: (url: string) => WebSocket) {
     this.capture = capture;
@@ -71,6 +73,8 @@ export class PiSource {
     this.session = null;
     this.offset = 0;
     this.retryIndex = 0;
+    this.lastMeasurement = null;
+    this.recovering = false;
     this.lastReceivedAt = Date.now();
     this.state = 'connecting';
     this.cb.onConnection('connecting', null);
@@ -80,8 +84,26 @@ export class PiSource {
   disconnect(): void {
     if (this.state === 'disconnected') return;
     this.teardown();
+    this.recovering = false;
+    this.lastMeasurement = null;
     this.state = 'disconnected';
     this.cb.onConnection('disconnected', null);
+  }
+
+  recover(): void {
+    if (this.state !== 'connected' || this.lastMeasurement === null) return;
+    const position = this.lastMeasurement;
+    this.lastMeasurement = null;
+    this.recovering = true;
+    this.startReconnecting();
+    this.clearRetryTimer();
+    this.retryIndex = 0;
+    this.offset = position;
+    this.capture.clear();
+    const size = this.capture.size();
+    this.cb.onCapture(size.bytes, size.full);
+    this.lastReceivedAt = Date.now();
+    this.attemptReconnect();
   }
 
   checkNow(): void {
@@ -181,7 +203,8 @@ export class PiSource {
         this.handleDevice(generation, message);
         break;
       case 'clock':
-        this.cb.onClock(message.now);
+        this.lastMeasurement = message.lastMeasurement;
+        this.cb.onClock(message.now, message.lastMeasurement);
         break;
     }
   }
@@ -191,8 +214,10 @@ export class PiSource {
     message: Extract<ServerMessage, { type: 'hello' }>,
   ): void {
     if (generation !== this.generation) return;
+    const wasRecovering = this.recovering;
+    this.recovering = false;
     if (message.resume === 'gap') {
-      this.fail('pi-gap');
+      this.fail(wasRecovering ? 'pi-recover-gone' : 'pi-gap');
       return;
     }
     if (message.resume === 'new') {
@@ -287,6 +312,7 @@ export class PiSource {
     this.clearHelloTimer();
     this.clearRetryTimer();
     this.dropSocket();
+    this.lastMeasurement = null;
     this.retryIndex = 0;
     this.state = 'reconnecting';
     this.cb.onConnection('reconnecting', null);
@@ -345,6 +371,8 @@ export class PiSource {
 
   private fail(code: string): void {
     this.teardown();
+    this.recovering = false;
+    this.lastMeasurement = null;
     this.state = 'disconnected';
     this.cb.onError(code);
     this.cb.onConnection('disconnected', code);

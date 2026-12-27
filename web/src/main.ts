@@ -41,7 +41,7 @@ const serial = new Serial(capture, {
 const pi = new PiSource(capture, {
   onConnection: handleConnection,
   onBytes: (bytes, at) => send({ tag: 'bytes', bytes, at }),
-  onClock: (now) => send({ tag: 'clock', now }),
+  onClock: (now, lastMeasurement) => send({ tag: 'clock', now, lastMeasurement }),
   onError: (code) => send({ tag: 'error', code }),
   onCapture: (bytes, full) => send({ tag: 'captureSize', bytes, full }),
 });
@@ -140,6 +140,11 @@ app.ports.toJs.subscribe((value: unknown) => {
         void serial.disconnect();
       }
       activeSource = null;
+      break;
+    case 'recover':
+      if (activeSource === 'server') {
+        pi.recover();
+      }
       break;
     case 'decodeText': {
       const bytes = Uint8Array.from(msg.bytes as number[]);

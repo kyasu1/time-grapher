@@ -83,7 +83,7 @@
 - Consumes: Task 1の `clock.lastMeasurement`
 - Produces: `PiSource.recover(): void`、`PiCallbacks.onClock: (now: number, lastMeasurement: number | null) => void`、Port受信 `{ tag: 'clock', now, lastMeasurement }`、Port送信 `{ tag: 'recover' }`、エラーコード `pi-recover-gone`
 
-- [ ] **Step 1: 失敗するテストを書く**（既存の偽ソケットと偽タイマーを使う）
+- [x] **Step 1: 失敗するテストを書く**（既存の偽ソケットと偽タイマーを使う）
 
 1. `recover()` で `onConnection('reconnecting', null)`、タイマーを進めずに新しいソケットができ、`open` が元のセッションと `offset = lastMeasurement` になる
 2. 古いソケットに後から `data` が届いても、`onBytes` も生データも変わらない
@@ -97,13 +97,13 @@
 10. 再接続した直後（次の `clock` より前）は、前の `lastMeasurement` を使わず何もしない
 11. `lastMeasurement` のない `clock` でも `onClock(now, null)` が呼ばれ、受信が続く
 
-- [ ] **Step 2: 失敗を確認する** — `cd web && npx vitest run tests-ts/pi-source.test.ts`
-- [ ] **Step 3: 実装する**
+- [x] **Step 2: 失敗を確認する** — `cd web && npx vitest run tests-ts/pi-source.test.ts`
+- [x] **Step 3: 実装する**
 
 `lastMeasurement` は `clock` で更新し、`connected` を離れるたびに `null` にする。取り戻しの順番は設計書4.2の4。位置を変数に取ってから状態を変える。つなぎ直しは `checkNow()` の `connected` の場合と同じく `startReconnecting()` → `clearRetryTimer()` → `attemptReconnect()` を使う。`lastReceivedAt` を現在時刻にする。取り戻し中の目印は、最初の `hello`、`connect`、`disconnect`、`fail` で消す。
 
-- [ ] **Step 4: `main.ts` をつなぐ** — `recover` は `activeSource === 'server'` のときだけ `pi.recover()` を呼ぶ。
-- [ ] **Step 5: 確認してコミットする** — `cd web && npm run test:ts && npx tsc --noEmit`。`feat(web): resume from last measurement start`
+- [x] **Step 4: `main.ts` をつなぐ** — `recover` は `activeSource === 'server'` のときだけ `pi.recover()` を呼ぶ。
+- [x] **Step 5: 確認してコミットする** — `cd web && npm run test:ts && npx tsc --noEmit`。`feat(web): resume from last measurement start`
 
 ### Task 3: ボタンと画面の状態
 

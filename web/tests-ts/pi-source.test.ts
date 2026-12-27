@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { Capture } from '../src/capture';
+import { Capture, MAX_CAPTURE_BYTES } from '../src/capture';
 import { PiSource, type PiCallbacks, type PiConnectionState } from '../src/pi-source';
 
 function b64(bytes: number[]): string {
@@ -57,7 +57,7 @@ interface Harness {
   connections: [PiConnectionState, string | null][];
   errors: string[];
   bytes: [number[], number][];
-  clocks: number[];
+  clocks: [number, number | null][];
   captures: [number, boolean][];
   captureAtBytes: number[][];
 }
@@ -68,7 +68,7 @@ function makeHarness(): Harness {
   const connections: [PiConnectionState, string | null][] = [];
   const errors: string[] = [];
   const bytes: [number[], number][] = [];
-  const clocks: number[] = [];
+  const clocks: [number, number | null][] = [];
   const captures: [number, boolean][] = [];
   const captureAtBytes: number[][] = [];
   const cb: PiCallbacks = {
@@ -77,7 +77,7 @@ function makeHarness(): Harness {
       bytes.push([data, at]);
       captureAtBytes.push(Array.from(capture.bytes()));
     },
-    onClock: (now) => clocks.push(now),
+    onClock: (now, lastMeasurement) => clocks.push([now, lastMeasurement]),
     onError: (code) => errors.push(code),
     onCapture: (size, full) => captures.push([size, full]),
   };
@@ -243,7 +243,7 @@ describe('PiSource', () => {
     expect(h.captures).toEqual([[3, false]]);
 
     socket.message({ type: 'clock', now: 456 });
-    expect(h.clocks).toEqual([456]);
+    expect(h.clocks).toEqual([[456, null]]);
   });
 
   it('切れたら reconnecting。1、2、5、5秒の間隔で試し、session と次の offset を送る', () => {
@@ -599,5 +599,246 @@ describe('PiSource', () => {
     expect(s3.closedByClient).toBe(true);
     expect(h.sockets).toHaveLength(4);
     expect(h.sockets[3].closedByClient).toBe(false);
+  });
+
+  describe('recover', () => {
+    function connectedWithLast(h: Harness, lastMeasurement: number | null): FakeSocket {
+      const socket = openInitial(h);
+      socket.message({ type: 'data', offset: 0, at: 100, b64: b64([1, 2, 3, 4]) });
+      socket.message({ type: 'clock', now: 200, lastMeasurement });
+      return socket;
+    }
+
+    function reconnectAndHelloOk(h: Harness, socket: FakeSocket, offset: number): void {
+      socket.open();
+      socket.message({
+        type: 'hello',
+        protocol: 1,
+        resume: 'ok',
+        session: 's1',
+        offset,
+        device: 'ready',
+        now: 500,
+      });
+    }
+
+    it('recover で待たずに同じセッションと最後の測定の位置で開き直す', () => {
+      const h = makeHarness();
+      const s1 = connectedWithLast(h, 0);
+      h.source.recover();
+      expect(h.connections[h.connections.length - 1]).toEqual(['reconnecting', null]);
+      expect(s1.closedByClient).toBe(true);
+      expect(h.sockets).toHaveLength(2);
+      const s2 = h.sockets[1];
+      s2.open();
+      expect(JSON.parse(s2.sent[0])).toEqual({
+        type: 'open',
+        protocol: 1,
+        session: 's1',
+        offset: 0,
+      });
+    });
+
+    it('古いソケットの data は onBytes にも生データにも渡さない', () => {
+      const h = makeHarness();
+      const s1 = connectedWithLast(h, 0);
+      h.source.recover();
+      const bytesBefore = h.bytes.length;
+      s1.message({ type: 'data', offset: 0, at: 300, b64: b64([9, 9]) });
+      s1.serverClose();
+      expect(h.bytes).toHaveLength(bytesBefore);
+      expect(h.capture.size()).toEqual({ bytes: 0, full: false });
+    });
+
+    it('生データを空にして onCapture(0, false) を呼ぶ。上限に達していても同じ', () => {
+      const h = makeHarness();
+      connectedWithLast(h, 0);
+      h.source.recover();
+      expect(h.capture.size()).toEqual({ bytes: 0, full: false });
+      expect(h.captures[h.captures.length - 1]).toEqual([0, false]);
+
+      const h2 = makeHarness();
+      connectedWithLast(h2, 0);
+      h2.capture.append(new Uint8Array(MAX_CAPTURE_BYTES));
+      expect(h2.capture.size().full).toBe(true);
+      h2.source.recover();
+      expect(h2.capture.size()).toEqual({ bytes: 0, full: false });
+      expect(h2.captures[h2.captures.length - 1]).toEqual([0, false]);
+    });
+
+    it('hello(ok) の後の data を onBytes に渡し、生データはその分だけになる', () => {
+      const h = makeHarness();
+      connectedWithLast(h, 2);
+      h.source.recover();
+      const s2 = h.sockets[1];
+      reconnectAndHelloOk(h, s2, 2);
+      expect(h.connections[h.connections.length - 1]).toEqual(['connected', null]);
+      s2.message({ type: 'data', offset: 2, at: 600, b64: b64([5, 6]) });
+      expect(h.bytes[h.bytes.length - 1]).toEqual([[5, 6], 600]);
+      expect(Array.from(h.capture.bytes())).toEqual([5, 6]);
+    });
+
+    it('最初の hello が gap なら pi-recover-gone。pi-gap は出さない', () => {
+      const h = makeHarness();
+      connectedWithLast(h, 0);
+      h.source.recover();
+      const s2 = h.sockets[1];
+      s2.open();
+      s2.message({
+        type: 'hello',
+        protocol: 1,
+        resume: 'gap',
+        session: 's1',
+        offset: 4,
+        device: 'ready',
+        now: 500,
+      });
+      expect(h.errors).toEqual(['pi-recover-gone']);
+      expect(h.connections[h.connections.length - 1]).toEqual(['disconnected', 'pi-recover-gone']);
+    });
+
+    it('つなぎ直しに1回失敗しても1秒後の再試行は同じ位置。そこで gap なら pi-recover-gone', () => {
+      const h = makeHarness();
+      connectedWithLast(h, 2);
+      h.source.recover();
+      h.sockets[1].error();
+      expect(h.sockets).toHaveLength(2);
+      vi.advanceTimersByTime(999);
+      expect(h.sockets).toHaveLength(2);
+      vi.advanceTimersByTime(1);
+      expect(h.sockets).toHaveLength(3);
+      const s3 = h.sockets[2];
+      s3.open();
+      expect(JSON.parse(s3.sent[0])).toEqual({
+        type: 'open',
+        protocol: 1,
+        session: 's1',
+        offset: 2,
+      });
+      s3.message({
+        type: 'hello',
+        protocol: 1,
+        resume: 'gap',
+        session: 's1',
+        offset: 4,
+        device: 'ready',
+        now: 500,
+      });
+      expect(h.errors).toEqual(['pi-recover-gone']);
+      expect(h.connections[h.connections.length - 1]).toEqual(['disconnected', 'pi-recover-gone']);
+    });
+
+    it('取り戻してつながった後の再接続で gap なら pi-gap', () => {
+      const h = makeHarness();
+      connectedWithLast(h, 0);
+      h.source.recover();
+      const s2 = h.sockets[1];
+      reconnectAndHelloOk(h, s2, 0);
+      s2.serverClose();
+      vi.advanceTimersByTime(1000);
+      const s3 = h.sockets[2];
+      s3.open();
+      s3.message({
+        type: 'hello',
+        protocol: 1,
+        resume: 'gap',
+        session: 's1',
+        offset: 0,
+        device: 'ready',
+        now: 700,
+      });
+      expect(h.errors).toEqual(['pi-gap']);
+    });
+
+    it('取り戻しの途中で切断し、つなぎ直した後の gap は pi-gap', () => {
+      const h = makeHarness();
+      connectedWithLast(h, 0);
+      h.source.recover();
+      h.source.disconnect();
+      expect(h.connections[h.connections.length - 1]).toEqual(['disconnected', null]);
+      h.source.connect('timegrapher.local');
+      const s3 = h.sockets[h.sockets.length - 1];
+      s3.open();
+      s3.message({
+        type: 'hello',
+        protocol: 1,
+        resume: 'gap',
+        session: 's1',
+        offset: 0,
+        device: 'ready',
+        now: 700,
+      });
+      expect(h.errors).toEqual(['pi-gap']);
+    });
+
+    it.each(['disconnected', 'connecting', 'reconnecting'] as const)(
+      '%s のときは recover で何も変えない',
+      (state) => {
+        const h = makeHarness();
+        if (state === 'connecting') {
+          h.source.connect('timegrapher.local');
+        } else if (state === 'reconnecting') {
+          connectedWithLast(h, 0);
+          h.sockets[0].serverClose();
+        }
+        const socketsBefore = h.sockets.length;
+        const connectionsBefore = h.connections.length;
+        const capturesBefore = h.captures.length;
+        const captureBefore = Array.from(h.capture.bytes());
+        h.source.recover();
+        expect(h.sockets).toHaveLength(socketsBefore);
+        expect(h.connections).toHaveLength(connectionsBefore);
+        expect(h.captures).toHaveLength(capturesBefore);
+        expect(Array.from(h.capture.bytes())).toEqual(captureBefore);
+      },
+    );
+
+    it('connected でも lastMeasurement が null なら何もしない', () => {
+      const h = makeHarness();
+      connectedWithLast(h, null);
+      const socketsBefore = h.sockets.length;
+      const connectionsBefore = h.connections.length;
+      const capturesBefore = h.captures.length;
+      h.source.recover();
+      expect(h.sockets).toHaveLength(socketsBefore);
+      expect(h.connections).toHaveLength(connectionsBefore);
+      expect(h.captures).toHaveLength(capturesBefore);
+      expect(Array.from(h.capture.bytes())).toEqual([1, 2, 3, 4]);
+    });
+
+    it('再接続の直後は前の lastMeasurement を使わず、次の clock まで何もしない', () => {
+      const h = makeHarness();
+      const s1 = connectedWithLast(h, 0);
+      s1.serverClose();
+      vi.advanceTimersByTime(1000);
+      const s2 = h.sockets[1];
+      reconnectAndHelloOk(h, s2, 4);
+      const socketsBefore = h.sockets.length;
+      const connectionsBefore = h.connections.length;
+      const capturesBefore = h.captures.length;
+      h.source.recover();
+      expect(h.sockets).toHaveLength(socketsBefore);
+      expect(h.connections).toHaveLength(connectionsBefore);
+      expect(h.captures).toHaveLength(capturesBefore);
+      expect(Array.from(h.capture.bytes())).toEqual([1, 2, 3, 4]);
+
+      s2.message({ type: 'clock', now: 300, lastMeasurement: 0 });
+      h.source.recover();
+      expect(h.sockets).toHaveLength(socketsBefore + 1);
+      expect(h.capture.size()).toEqual({ bytes: 0, full: false });
+    });
+
+    it('lastMeasurement のない clock でも onClock(now, null) を呼び、受信は続く', () => {
+      const h = makeHarness();
+      const socket = openInitial(h);
+      socket.message({ type: 'clock', now: 123 });
+      socket.message({ type: 'clock', now: 456, lastMeasurement: 436 });
+      expect(h.clocks).toEqual([
+        [123, null],
+        [456, 436],
+      ]);
+      socket.message({ type: 'data', offset: 0, at: 500, b64: b64([7]) });
+      expect(h.bytes).toEqual([[[7], 500]]);
+    });
   });
 });
