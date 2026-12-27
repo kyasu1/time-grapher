@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ReceiveLog } from '../src/log';
 
 const u = (...xs: number[]) => Uint8Array.from(xs);
+const MARK = u(0x1b, 0x40, 0x12, 0x41, 0x00, 0x1b, 0x40, 0x1d, 0x2a, 0x30, 0x01);
 
 function makeLog(maxBytes?: number) {
   let t = 0;
@@ -94,5 +97,101 @@ describe('ReceiveLog', () => {
     log.append(buf);
     buf[0] = 99;
     expect(log.flush()).toEqual({ offset: 0, at: 10, bytes: u(1, 2, 3) });
+  });
+});
+
+describe('ReceiveLog.lastMeasurementStart', () => {
+  it('何も届いていないときは null', () => {
+    const { log } = makeLog();
+    expect(log.lastMeasurementStart).toBeNull();
+  });
+
+  it('3バイトの別データの後ろの MARK の位置', () => {
+    const { log } = makeLog();
+    log.begin('a');
+    log.append(u(1, 2, 3, ...MARK));
+    log.flush();
+    expect(log.lastMeasurementStart).toBe(3);
+  });
+
+  it('2回見つかったら2回目の先頭になる', () => {
+    const { log } = makeLog();
+    log.begin('a');
+    log.append(MARK);
+    log.flush();
+    log.append(u(9, 9));
+    log.flush();
+    log.append(MARK);
+    log.flush();
+    expect(log.lastMeasurementStart).toBe(13);
+  });
+
+  it('1バイトずつ flush しても記録の境目をまたいで見つける', () => {
+    const { log } = makeLog();
+    log.begin('a');
+    for (const b of MARK) {
+      log.append(u(b));
+      log.flush();
+    }
+    expect(log.lastMeasurementStart).toBe(0);
+  });
+
+  it('開始部だけでは最初の位置のまま', () => {
+    const { log } = makeLog();
+    log.begin('a');
+    log.append(MARK);
+    log.flush();
+    log.append(u(0x1b, 0x40, 0x12, 0x41, 0x00));
+    log.flush();
+    expect(log.lastMeasurementStart).toBe(0);
+  });
+
+  it('begin で新しいセッションになると null', () => {
+    const { log } = makeLog();
+    log.begin('a');
+    log.append(MARK);
+    log.flush();
+    log.begin('s2');
+    expect(log.lastMeasurementStart).toBeNull();
+  });
+
+  it('MARK の前半と後半が別のセッションにまたがっても見つけない', () => {
+    const { log } = makeLog();
+    log.begin('s1');
+    log.append(MARK.subarray(0, 5));
+    log.flush();
+    log.begin('s2');
+    log.append(MARK.subarray(5));
+    log.flush();
+    expect(log.lastMeasurementStart).toBeNull();
+  });
+
+  it('先頭の記録が捨てられたら null、後から来た MARK はその位置', () => {
+    const { log } = makeLog(20);
+    log.begin('a');
+    log.append(MARK);
+    log.flush();
+    log.append(u(1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
+    log.flush();
+    expect(log.lastMeasurementStart).toBeNull();
+    log.append(MARK);
+    log.flush();
+    expect(log.lastMeasurementStart).toBe(21);
+  });
+
+  it('01-no-beats-twice.bin は2回目の位置 436', () => {
+    const { log } = makeLog();
+    log.begin('a');
+    log.append(new Uint8Array(readFileSync(resolve(process.cwd(), '../captures/01-no-beats-twice.bin'))));
+    log.flush();
+    expect(log.lastMeasurementStart).toBe(436);
+  });
+
+  it('04-auto-stop.bin は MARK がないので null', () => {
+    const { log } = makeLog();
+    log.begin('a');
+    log.append(new Uint8Array(readFileSync(resolve(process.cwd(), '../captures/04-auto-stop.bin'))));
+    log.flush();
+    expect(log.lastMeasurementStart).toBeNull();
   });
 });

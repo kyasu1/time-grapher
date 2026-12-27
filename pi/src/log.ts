@@ -5,6 +5,8 @@ export interface LogRecord {
 }
 
 const DEFAULT_MAX_BYTES = 4 * 1024 * 1024;
+const MARK = Uint8Array.from([0x1b, 0x40, 0x12, 0x41, 0x00, 0x1b, 0x40, 0x1d, 0x2a, 0x30, 0x01]);
+const MARK_CARRY_BYTES = MARK.length - 1;
 
 export class ReceiveLog {
   private readonly now: () => number;
@@ -17,6 +19,8 @@ export class ReceiveLog {
   private _ended = true;
   private _startOffset = 0;
   private _endOffset = 0;
+  private _lastMeasurementStart: number | null = null;
+  private carry: Uint8Array = new Uint8Array(0);
 
   constructor(options: { now: () => number; maxBytes?: number }) {
     this.now = options.now;
@@ -39,6 +43,12 @@ export class ReceiveLog {
     return this._endOffset;
   }
 
+  get lastMeasurementStart(): number | null {
+    if (this._lastMeasurementStart === null) return null;
+    if (this._lastMeasurementStart < this._startOffset) return null;
+    return this._lastMeasurementStart;
+  }
+
   begin(session: string): void {
     this.records = [];
     this.pending = [];
@@ -48,6 +58,8 @@ export class ReceiveLog {
     this._ended = false;
     this._startOffset = 0;
     this._endOffset = 0;
+    this._lastMeasurementStart = null;
+    this.carry = new Uint8Array(0);
   }
 
   append(bytes: Uint8Array): void {
@@ -73,10 +85,32 @@ export class ReceiveLog {
     this.pending = [];
     this.pendingLength = 0;
     this.pendingAt = 0;
+    this.detectLastMeasurement(record.offset, bytes);
     this.records.push(record);
     this._endOffset += bytes.length;
     this.trim();
     return record;
+  }
+
+  private detectLastMeasurement(recordOffset: number, bytes: Uint8Array): void {
+    const carryLength = this.carry.length;
+    const combined = new Uint8Array(carryLength + bytes.length);
+    combined.set(this.carry, 0);
+    combined.set(bytes, carryLength);
+    for (let i = 0; i + MARK.length <= combined.length; i++) {
+      let match = true;
+      for (let j = 0; j < MARK.length; j++) {
+        if (combined[i + j] !== MARK[j]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        this._lastMeasurementStart = recordOffset - carryLength + i;
+      }
+    }
+    const keep = Math.min(MARK_CARRY_BYTES, combined.length);
+    this.carry = combined.slice(combined.length - keep);
   }
 
   end(): LogRecord | null {

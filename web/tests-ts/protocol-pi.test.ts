@@ -55,9 +55,19 @@ describe('parseServerMessage', () => {
     },
     { type: 'data', offset: 10, at: 20, b64: 'AQID' },
     { type: 'device', state: 'ambiguous', session: null, now: 789 },
-    { type: 'clock', now: 1000 },
+    { type: 'clock', now: 1000, lastMeasurement: null },
+    { type: 'clock', now: 1000, lastMeasurement: 0 },
+    { type: 'clock', now: 1000, lastMeasurement: 436 },
   ])('往復して同じ値になる: %o', (msg) =>
     expect(parseServerMessage(JSON.stringify(msg))).toEqual(msg));
+
+  it.each([
+    ['項目なし', '{"type":"clock","now":1000}'],
+    ['-1', '{"type":"clock","now":1000,"lastMeasurement":-1}'],
+    ['1.5', '{"type":"clock","now":1000,"lastMeasurement":1.5}'],
+    ['"1"', '{"type":"clock","now":1000,"lastMeasurement":"1"}'],
+  ])('clock の lastMeasurement が不正なら null: %s', (_label, text) =>
+    expect(parseServerMessage(text)).toEqual({ type: 'clock', now: 1000, lastMeasurement: null }));
 
   it.each([
     '',

@@ -335,6 +335,21 @@ describe('Relay', () => {
     b.close();
   });
 
+  it('clock の lastMeasurement は測定前は null、MARK の後はその位置', async () => {
+    const a = new WSClient(url);
+    a.sendOpen(null, 0);
+    await a.next();
+    const before = await nextOfType(a, 'clock', 2500);
+    expect(before.lastMeasurement).toBeNull();
+
+    provider.send(u(1, 2, 3, 0x1b, 0x40, 0x12, 0x41, 0x00, 0x1b, 0x40, 0x1d, 0x2a, 0x30, 0x01));
+    await nextData(a);
+    const after = await nextOfType(a, 'clock', 2500);
+    expect(after.lastMeasurement).toBe(3);
+
+    a.close();
+  });
+
   it('1 KB超、不正なJSON、5秒以内に open なし、のどれでも閉じる', async () => {
     const big = new WSClient(url);
     await big.opened;

@@ -87,8 +87,9 @@ export class Relay {
     this.clockTimer = setInterval(() => {
       if (this.closed) return;
       const now = this.now();
+      const lastMeasurement = this.log.lastMeasurementStart;
       for (const client of this.clients) {
-        if (client.opened) this.send(client, { type: 'clock', now });
+        if (client.opened) this.send(client, { type: 'clock', now, lastMeasurement });
       }
     }, CLOCK_INTERVAL_MS);
   }

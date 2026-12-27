@@ -43,8 +43,8 @@
 - `ReceiveLog.lastMeasurementStart: number | null`（getter）
 - `ServerMessage` の `clock` は `{ type: 'clock'; now: number; lastMeasurement: number | null }`
 
-- [ ] **Step 1: ブランチを作り、設計書とこの計画書をコミットする**（`docs: add recover-measurement design and plan`）
-- [ ] **Step 2: `log.test.ts` に失敗するテストを書く**
+- [x] **Step 1: ブランチを作り、設計書とこの計画書をコミットする**（`docs: add recover-measurement design and plan`）
+- [x] **Step 2: `log.test.ts` に失敗するテストを書く**
 
 目印は `MARK = 1B 40 12 41 00 1B 40 1D 2A 30 01`。
 
@@ -61,17 +61,17 @@
 | `../captures/01-no-beats-twice.bin` を `append` して `flush()` | `436` |
 | `../captures/04-auto-stop.bin` | `null` |
 
-- [ ] **Step 3: 失敗を確認する** — `cd pi && npx vitest run tests/log.test.ts`
-- [ ] **Step 4: `log.ts` に実装する**
+- [x] **Step 3: 失敗を確認する** — `cd pi && npx vitest run tests/log.test.ts`
+- [x] **Step 4: `log.ts` に実装する**
 
 検出は `flush()` で記録を作るときに行う。直前の最大10バイトを持ち越して、その記録とつなげて探す。位置は持ち越し分を引いた通し番号にする。`begin` で持ち越しと位置を消す。getterは、位置が `_startOffset` より前なら `null` を返す。全ログを毎回探し直さない。
 
-- [ ] **Step 5: `clock` のテストを書いて実装する**
+- [x] **Step 5: `clock` のテストを書いて実装する**
 
 `relay.test.ts`: 測定前の `clock` は `lastMeasurement: null`、MARKを受信した後の `clock` はその位置。
 `protocol-pi.test.ts`: `lastMeasurement` が `0`、`436`、`null` ならそのまま。項目なし、`-1`、`1.5`、`"1"` なら `null` で、どれも `clock` 自体は有効。
 
-- [ ] **Step 6: 確認してコミットする** — `cd pi && npm test && npm run check`、`cd web && npm run test:ts`。`feat(pi): report last measurement start in clock`
+- [x] **Step 6: 確認してコミットする** — `cd pi && npm test && npm run check`、`cd web && npm run test:ts`。`feat(pi): report last measurement start in clock`
 
 ### Task 2: `PiSource.recover()`
 

@@ -21,7 +21,7 @@ export type ServerMessage =
     }
   | { type: 'data'; offset: number; at: number; b64: string }
   | { type: 'device'; state: DeviceState; session: string | null; now: number }
-  | { type: 'clock'; now: number };
+  | { type: 'clock'; now: number; lastMeasurement: number | null };
 
 const DEVICE_STATES = new Set<string>(['ready', 'missing', 'ambiguous', 'error']);
 const RESUME_MODES = new Set<string>(['new', 'ok', 'gap']);
@@ -109,9 +109,13 @@ export function parseServerMessage(text: string): ServerMessage | null {
         session: value.session,
         now: value.now,
       };
-    case 'clock':
+    case 'clock': {
       if (!isNonNegativeNumber(value.now)) return null;
-      return { type: 'clock', now: value.now };
+      const lastMeasurement = isNonNegativeInteger(value.lastMeasurement)
+        ? value.lastMeasurement
+        : null;
+      return { type: 'clock', now: value.now, lastMeasurement };
+    }
     default:
       return null;
   }
