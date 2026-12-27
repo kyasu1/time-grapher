@@ -84,6 +84,9 @@ connectionView model =
                 Connected ->
                     Just ( "切断", DisconnectPressed )
 
+                Reconnecting ->
+                    Just ( "切断", DisconnectPressed )
+
                 Disconnected ->
                     Just ( "接続", ConnectPressed )
 
@@ -137,6 +140,9 @@ connectionKey connection lost =
         Disconnecting ->
             "busy"
 
+        Reconnecting ->
+            "busy"
+
 
 connectionLabel : Connection -> Bool -> String
 connectionLabel connection lost =
@@ -159,6 +165,9 @@ connectionLabel connection lost =
 
         Disconnecting ->
             "切断しています…"
+
+        Reconnecting ->
+            "再接続しています…"
 
 
 connectionIcon : String -> Html.Html Msg

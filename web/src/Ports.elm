@@ -19,13 +19,16 @@ port module Ports exposing
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Settings
-import Types exposing (Settings)
+import Types exposing (ConnectionSource(..), Settings)
 
 
 type alias Flags =
     { serialSupported : Bool
     , grantedPortCount : Int
     , settings : Maybe Settings
+    , serverSupported : Bool
+    , servedFrom : Maybe String
+    , copySupported : Bool
     }
 
 
@@ -35,9 +38,24 @@ port toJs : Encode.Value -> Cmd msg
 port fromJs : (Decode.Value -> msg) -> Sub msg
 
 
-encodeConnect : String -> Encode.Value
-encodeConnect mode =
-    Encode.object [ ( "tag", Encode.string "connect" ), ( "mode", Encode.string mode ) ]
+encodeConnect : { mode : String, source : ConnectionSource, address : Maybe String } -> Encode.Value
+encodeConnect options =
+    Encode.object
+        [ ( "tag", Encode.string "connect" )
+        , ( "mode", Encode.string options.mode )
+        , ( "source", Encode.string (connectionSourceToString options.source) )
+        , ( "address", Maybe.withDefault Encode.null (Maybe.map Encode.string options.address) )
+        ]
+
+
+connectionSourceToString : ConnectionSource -> String
+connectionSourceToString source =
+    case source of
+        Usb ->
+            "usb"
+
+        Server ->
+            "server"
 
 
 encodeDisconnect : Encode.Value
@@ -90,10 +108,13 @@ encodeSetDocumentTitle title =
 
 decodeFlags : Decode.Decoder Flags
 decodeFlags =
-    Decode.map3 Flags
+    Decode.map6 Flags
         (fieldOr "serialSupported" Decode.bool False)
         (fieldOr "grantedPortCount" Decode.int 0)
         (fieldOr "settings" (Decode.nullable Settings.decode) Nothing)
+        (fieldOr "serverSupported" Decode.bool False)
+        (fieldOr "servedFrom" (Decode.nullable Decode.string) Nothing)
+        (fieldOr "copySupported" Decode.bool True)
 
 
 fieldOr : String -> Decode.Decoder a -> a -> Decode.Decoder a
@@ -108,6 +129,8 @@ fieldOr key decoder fallback =
 type FromJs
     = ConnectionState String (Maybe String)
     | Bytes (List Int)
+    | TimedBytes Int (List Int)
+    | Clock Int
     | SerialWarning String
     | TextDecoded Int String
     | CaptureSize Int Bool
@@ -132,7 +155,19 @@ decodeFromJs =
                             )
 
                     "bytes" ->
-                        Decode.map Bytes (Decode.field "bytes" (Decode.list Decode.int))
+                        let
+                            bytesDecoder =
+                                Decode.field "bytes" (Decode.list Decode.int)
+                        in
+                        Decode.oneOf
+                            [ Decode.map2 TimedBytes
+                                (Decode.field "at" Decode.int)
+                                bytesDecoder
+                            , Decode.map Bytes bytesDecoder
+                            ]
+
+                    "clock" ->
+                        Decode.map Clock (Decode.field "now" Decode.int)
 
                     "serialWarning" ->
                         Decode.map SerialWarning (Decode.field "code" Decode.string)

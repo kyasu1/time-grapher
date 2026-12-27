@@ -16,6 +16,7 @@ import Browser
 import Browser.Dom as Dom
 import Bytes
 import Bytes.Decode as BytesDecode
+import ConnectionChoice
 import File
 import Geometry
 import Json.Decode
@@ -27,13 +28,16 @@ import RateLine
 import Settings
 import Task
 import Time
-import Types exposing (Connection(..), EndReason(..), Event(..), Measurement, Orientation(..), Phase(..), Point, PrintPosition, RateLine, Settings, Warning)
+import Types exposing (Connection(..), ConnectionSource(..), EndReason(..), Event(..), Measurement, Orientation(..), Phase(..), Point, PrintPosition, RateLine, Settings, Warning)
 import View
 
 
 type alias Model =
     { title : String
     , connection : Connection
+    , activeSource : Maybe ConnectionSource
+    , environment : ConnectionChoice.Environment
+    , copySupported : Bool
     , measurement : Measurement
     , settings : Settings
     , parser : Protocol.Parser
@@ -83,6 +87,9 @@ init flagsValue =
                     { serialSupported = False
                     , grantedPortCount = 0
                     , settings = Nothing
+                    , serverSupported = False
+                    , servedFrom = Nothing
+                    , copySupported = True
                     }
     in
     initModel flags
@@ -94,14 +101,23 @@ initModel flags =
         settings =
             Maybe.withDefault Settings.default flags.settings
 
+        environment =
+            { serialSupported = flags.serialSupported
+            , serverSupported = flags.serverSupported
+            , servedFrom = flags.servedFrom
+            }
+
         model =
             { title = ""
             , connection =
-                if flags.serialSupported then
+                if flags.serialSupported || flags.serverSupported then
                     Disconnected
 
                 else
                     Unsupported
+            , activeSource = Nothing
+            , environment = environment
+            , copySupported = flags.copySupported
             , measurement = Measurement.initial
             , settings = settings
             , parser = Protocol.initial
@@ -129,11 +145,37 @@ initModel flags =
             , pendingWarnings = []
             }
     in
-    if flags.serialSupported && flags.grantedPortCount == 1 && settings.autoConnect then
-        ( model, Ports.toJs (Ports.encodeConnect "granted") )
+    case ConnectionChoice.startup environment flags.grantedPortCount settings of
+        ConnectionChoice.Wait ->
+            ( model, Cmd.none )
 
-    else
-        ( model, Cmd.none )
+        ConnectionChoice.ConnectUsb { remember } ->
+            let
+                updatedSettings =
+                    if remember then
+                        { settings | connectionSource = Just Usb }
+
+                    else
+                        settings
+
+                updatedModel =
+                    { model | activeSource = Just Usb, settings = updatedSettings }
+            in
+            ( updatedModel
+            , Cmd.batch
+                [ Ports.toJs (Ports.encodeConnect { mode = "granted", source = Usb, address = Nothing })
+                , if remember then
+                    Ports.toJs (Ports.encodeSaveSettings updatedSettings)
+
+                  else
+                    Cmd.none
+                ]
+            )
+
+        ConnectionChoice.ConnectServer address ->
+            ( { model | activeSource = Just Server }
+            , Ports.toJs (Ports.encodeConnect { mode = "granted", source = Server, address = Just address })
+            )
 
 
 viewModel : Model -> View.ViewModel
@@ -212,17 +254,25 @@ update msg model =
                 ( model, Cmd.none )
 
             else
-                ( { model
-                    | connection = Connecting
-                    , pendingArm = False
-                    , parser = Protocol.reset model.parser
-                    , errors = removeError "port-open-failed" model.errors
-                  }
-                , Ports.toJs (Ports.encodeConnect "request")
-                )
+                case ConnectionChoice.effectiveSource model.environment model.settings of
+                    Nothing ->
+                        ( model, Cmd.none )
+
+                    Just source ->
+                        let
+                            ( updatedModel, connectCmd ) =
+                                beginConnection "request" source model
+                        in
+                        ( { updatedModel
+                            | pendingArm = False
+                            , parser = Protocol.reset updatedModel.parser
+                            , errors = removeError "port-open-failed" updatedModel.errors
+                          }
+                        , connectCmd
+                        )
 
         DisconnectPressed ->
-            if model.playing || (model.connection /= Connected && model.connection /= Connecting) then
+            if model.playing || (model.connection /= Connected && model.connection /= Connecting && model.connection /= Reconnecting) then
                 ( model, Cmd.none )
 
             else
@@ -360,7 +410,11 @@ update msg model =
             playbackTick model
 
         Tick posix ->
-            tickUpdate posix model
+            if not model.playing && model.activeSource == Just Server then
+                ( model, Cmd.none )
+
+            else
+                tickUpdate posix model
 
         BeatTime posix ->
             ( beatTimeUpdate posix model, Cmd.none )
@@ -504,12 +558,62 @@ armOrConnect model =
             armModel model
 
         Disconnected ->
-            ( { model | connection = Connecting, pendingArm = True } 
-            , Ports.toJs (Ports.encodeConnect "request")
-            )
+            case ConnectionChoice.effectiveSource model.environment model.settings of
+                Nothing ->
+                    ( model, Cmd.none )
+
+                Just source ->
+                    let
+                        ( updatedModel, connectCmd ) =
+                            beginConnection "request" source model
+                    in
+                    ( { updatedModel | pendingArm = True }, connectCmd )
 
         _ ->
             ( model, Cmd.none )
+
+
+beginConnection : String -> ConnectionSource -> Model -> ( Model, Cmd Msg )
+beginConnection mode source model =
+    let
+        address =
+            case source of
+                Server ->
+                    Just (ConnectionChoice.effectiveAddress model.environment model.settings)
+
+                Usb ->
+                    Nothing
+
+        sameSource =
+            model.activeSource == Just source
+
+        updated =
+            { model
+                | connection = Connecting
+                , activeSource = Just source
+                , startTime =
+                    if sameSource then
+                        model.startTime
+
+                    else
+                        Nothing
+                , lastDataTime =
+                    if sameSource then
+                        model.lastDataTime
+
+                    else
+                        Nothing
+            }
+    in
+    ( updated
+    , Ports.toJs
+        (Ports.encodeConnect
+            { mode = mode
+            , source = source
+            , address = address
+            }
+        )
+    )
 
 
 armModel : Model -> ( Model, Cmd Msg )
@@ -611,6 +715,9 @@ handleFromJs fromJs model =
                         _ ->
                             ( base, Cmd.none )
 
+                "reconnecting" ->
+                    ( { model | connection = Reconnecting, stale = False }, Cmd.none )
+
                 "connecting" ->
                     ( { model | connection = Connecting }, Cmd.none )
 
@@ -628,6 +735,25 @@ handleFromJs fromJs model =
             ( { m2 | stale = False }
             , Cmd.batch (cmds ++ [ Task.perform BeatTime Time.now ])
             )
+
+        TimedBytes at bytes ->
+            let
+                posix =
+                    Time.millisToPosix at
+
+                ( afterTick, tickCmds ) =
+                    tickUpdate posix model
+
+                ( afterFeed, feedCmds ) =
+                    feedBytes afterTick bytes
+
+                afterBeat =
+                    beatTimeUpdate posix afterFeed
+            in
+            ( afterBeat, Cmd.batch (tickCmds :: feedCmds) )
+
+        Clock now ->
+            tickUpdate (Time.millisToPosix now) model
 
         SerialWarning code ->
             let

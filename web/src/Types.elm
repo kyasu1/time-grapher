@@ -23,6 +23,7 @@ type Connection
     | Connecting
     | Connected
     | Disconnecting
+    | Reconnecting
 
 
 type ConnectionSource

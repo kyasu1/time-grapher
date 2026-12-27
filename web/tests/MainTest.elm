@@ -7,7 +7,7 @@ import Msg exposing (DragState(..), Msg(..))
 import Ports exposing (FromJs(..))
 import Test exposing (Test)
 import Time
-import Types exposing (Connection(..), EndReason(..), Phase(..))
+import Types exposing (Connection(..), ConnectionSource(..), EndReason(..), Phase(..))
 
 
 rowBytes : List Int
@@ -33,12 +33,34 @@ endBytes =
 
 flags : Ports.Flags
 flags =
-    { serialSupported = True, grantedPortCount = 0, settings = Nothing }
+    { serialSupported = True
+    , grantedPortCount = 0
+    , settings = Nothing
+    , serverSupported = False
+    , servedFrom = Nothing
+    , copySupported = True
+    }
+
+
+serverFlags : Ports.Flags
+serverFlags =
+    { serialSupported = False
+    , grantedPortCount = 0
+    , settings = Nothing
+    , serverSupported = True
+    , servedFrom = Just "timegrapher.local"
+    , copySupported = False
+    }
 
 
 startModel : Model
 startModel =
     Tuple.first (Main.initModel flags)
+
+
+serverStartModel : Model
+serverStartModel =
+    Tuple.first (Main.initModel serverFlags)
 
 
 step : Msg -> Model -> Model
@@ -62,6 +84,14 @@ measuring model =
         |> connected
         |> armed
         |> step (FromJs (Bytes rowBytes))
+
+
+serverMeasuring : Model
+serverMeasuring =
+    serverStartModel
+        |> step WaitPressed
+        |> connected
+        |> step (FromJs (TimedBytes 1000 rowBytes))
 
 
 createLine : Float -> Float -> Float -> Float -> Model -> Model
@@ -437,4 +467,157 @@ suite =
                     ( ( nextMeasurement.rateLines, nextMeasurement.selectedRateLineId )
                     , ( reset.rateLines, reset.selectedRateLineId )
                     )
+        , Test.test "測定中に reconnecting になっても Measuring のまま、待機中なら Armed のまま" <|
+            \_ ->
+                let
+                    measuringReconnecting =
+                        serverMeasuring |> step (FromJs (ConnectionState "reconnecting" Nothing))
+
+                    armedReconnecting =
+                        serverStartModel
+                            |> step WaitPressed
+                            |> connected
+                            |> step (FromJs (ConnectionState "reconnecting" Nothing))
+                in
+                Expect.equal
+                    ( ( Measuring, Reconnecting ), ( Armed, Reconnecting ) )
+                    ( ( measuringReconnecting.measurement.phase, measuringReconnecting.connection )
+                    , ( armedReconnecting.measurement.phase, armedReconnecting.connection )
+                    )
+        , Test.test "reconnecting 中は新しい待機を始められないが、待機の解除と測定の終了はできる" <|
+            \_ ->
+                let
+                    idleReconnecting =
+                        serverStartModel |> step (FromJs (ConnectionState "reconnecting" Nothing))
+
+                    afterWait =
+                        step WaitPressed idleReconnecting
+
+                    armedReconnecting =
+                        serverStartModel
+                            |> step WaitPressed
+                            |> connected
+                            |> step (FromJs (ConnectionState "reconnecting" Nothing))
+
+                    afterDisarm =
+                        step WaitPressed armedReconnecting
+
+                    measuringReconnecting =
+                        serverMeasuring |> step (FromJs (ConnectionState "reconnecting" Nothing))
+
+                    afterFinish =
+                        step WaitPressed measuringReconnecting
+                in
+                Expect.equal
+                    ( ( Reconnecting, Idle ), Idle, Ended StoppedInApp )
+                    ( ( afterWait.connection, afterWait.measurement.phase )
+                    , afterDisarm.measurement.phase
+                    , afterFinish.measurement.phase
+                    )
+        , Test.test "reconnecting から connected に戻っても、解析途中のデータを捨てない" <|
+            \_ ->
+                let
+                    firstChunk =
+                        List.take 200 rowBytes
+
+                    secondChunk =
+                        List.drop 200 rowBytes
+
+                    result =
+                        serverStartModel
+                            |> step WaitPressed
+                            |> connected
+                            |> step (FromJs (TimedBytes 1000 firstChunk))
+                            |> step (FromJs (ConnectionState "reconnecting" Nothing))
+                            |> step (FromJs (ConnectionState "connected" Nothing))
+                            |> step (FromJs (TimedBytes 1100 secondChunk))
+                in
+                Expect.equal
+                    ( 1, Measuring )
+                    ( Array.length result.measurement.rows, result.measurement.phase )
+        , Test.test "20分後のTickでは打ち切らず、溜まった終了部で終わる" <|
+            \_ ->
+                serverMeasuring
+                    |> step (FromJs (ConnectionState "reconnecting" Nothing))
+                    |> step (Tick (Time.millisToPosix 9999999999))
+                    |> step (FromJs (ConnectionState "connected" Nothing))
+                    |> step (FromJs (TimedBytes 2600 endBytes))
+                    |> (.measurement >> .phase)
+                    |> Expect.equal (Ended StoppedEarly)
+        , Test.test "溜まったデータの途中で11分を超えたら TimedOut になり、以後の行を加えない" <|
+            \_ ->
+                let
+                    at659999 =
+                        step (FromJs (TimedBytes 660999 rowBytes)) serverMeasuring
+
+                    at660000 =
+                        step (FromJs (TimedBytes 661000 rowBytes)) at659999
+                in
+                Expect.equal
+                    ( ( 2, Measuring ), ( 2, Ended TimedOut ) )
+                    ( ( Array.length at659999.measurement.rows, at659999.measurement.phase )
+                    , ( Array.length at660000.measurement.rows, at660000.measurement.phase )
+                    )
+        , Test.test "Clock で経過時間と「データが届いていません」を判定する" <|
+            \_ ->
+                let
+                    at10999 =
+                        step (FromJs (Clock 10999)) serverMeasuring
+
+                    at11000 =
+                        step (FromJs (Clock 11000)) at10999
+
+                    reconnecting =
+                        step (FromJs (ConnectionState "reconnecting" Nothing)) at11000
+                in
+                Expect.equal
+                    ( ( False, True, False ), ( 10999, 11000 ) )
+                    ( ( at10999.stale, at11000.stale, reconnecting.stale )
+                    , ( Time.posixToMillis at10999.now, Time.posixToMillis at11000.now )
+                    )
+        , Test.test "サーバー接続の後でUSBに切り替えると、Tickで判定する" <|
+            \_ ->
+                let
+                    usbModel =
+                        { serverMeasuring | activeSource = Just Usb }
+
+                    at660 =
+                        step (Tick (Time.millisToPosix 661000)) usbModel
+                in
+                Expect.equal
+                    ( Ended TimedOut, 661000 )
+                    ( at660.measurement.phase, Time.posixToMillis at660.now )
+        , Test.test "サーバーを最後に使った状態での生データの再生は、今までどおり動く" <|
+            \_ ->
+                let
+                    replaying =
+                        { serverMeasuring | playing = True }
+
+                    afterTick =
+                        step (Tick (Time.millisToPosix 661000)) replaying
+                in
+                Expect.equal
+                    ( Measuring, False, 661000 )
+                    ( afterTick.measurement.phase, afterTick.stale, Time.posixToMillis afterTick.now )
+        , Test.test "reconnecting から disconnected になると、測定は ConnectionLost、待機は Idle" <|
+            \_ ->
+                let
+                    measuringReconnecting =
+                        serverMeasuring |> step (FromJs (ConnectionState "reconnecting" Nothing))
+
+                    armedReconnecting =
+                        serverStartModel
+                            |> step WaitPressed
+                            |> connected
+                            |> step (FromJs (ConnectionState "reconnecting" Nothing))
+
+                    lost =
+                        step (FromJs (ConnectionState "disconnected" Nothing)) measuringReconnecting
+
+                    disarmed =
+                        step (FromJs (ConnectionState "disconnected" Nothing)) armedReconnecting
+                in
+                Expect.equal
+                    ( Ended ConnectionLost, Idle )
+                    ( lost.measurement.phase, disarmed.measurement.phase )
         ]
