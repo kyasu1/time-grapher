@@ -1,13 +1,15 @@
 module MainTest exposing (suite)
 
 import Array
+import Bytes.Encode as BytesEncode
 import Expect
 import Main exposing (Model)
 import Msg exposing (DragState(..), Msg(..))
 import Ports exposing (FromJs(..))
+import Settings
 import Test exposing (Test)
 import Time
-import Types exposing (Connection(..), ConnectionSource(..), EndReason(..), Phase(..))
+import Types exposing (Connection(..), ConnectionSource(..), EndReason(..), Phase(..), Settings)
 
 
 rowBytes : List Int
@@ -53,6 +55,36 @@ serverFlags =
     }
 
 
+bothFlags : Ports.Flags
+bothFlags =
+    { serialSupported = True
+    , grantedPortCount = 0
+    , settings = Nothing
+    , serverSupported = True
+    , servedFrom = Nothing
+    , copySupported = True
+    }
+
+
+settingsWith : Maybe ConnectionSource -> String -> Settings
+settingsWith source address =
+    let
+        d =
+            Settings.default
+    in
+    { d | connectionSource = source, serverAddress = address }
+
+
+flagsWithSettings : Ports.Flags -> Maybe ConnectionSource -> String -> Ports.Flags
+flagsWithSettings base source address =
+    { base | settings = Just (settingsWith source address) }
+
+
+initWith : Ports.Flags -> Model
+initWith flagsValue =
+    Tuple.first (Main.initModel flagsValue)
+
+
 startModel : Model
 startModel =
     Tuple.first (Main.initModel flags)
@@ -61,6 +93,11 @@ startModel =
 serverStartModel : Model
 serverStartModel =
     Tuple.first (Main.initModel serverFlags)
+
+
+bothStartModel : Model
+bothStartModel =
+    Tuple.first (Main.initModel bothFlags)
 
 
 step : Msg -> Model -> Model
@@ -620,4 +657,195 @@ suite =
                 Expect.equal
                     ( Ended ConnectionLost, Idle )
                     ( lost.measurement.phase, disarmed.measurement.phase )
+        , Test.test "接続先が未選択なら、接続で選択画面が開き、connection は Disconnected のまま" <|
+            \_ ->
+                let
+                    afterConnect =
+                        step ConnectPressed bothStartModel
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (afterConnect.connectDialog /= Nothing)
+                    , \_ -> Expect.equal Disconnected afterConnect.connection
+                    , \_ -> Expect.equal (Just Usb) (Maybe.map .source afterConnect.connectDialog)
+                    , \_ -> Expect.equal (Just False) (Maybe.map .thenArm afterConnect.connectDialog)
+                    , \_ -> Expect.equal Nothing afterConnect.settings.connectionSource
+                    ]
+                    ()
+        , Test.test "測定待機から開いて確定すると、接続後に Armed になる。キャンセルすると Idle のまま、記憶も変わらない" <|
+            \_ ->
+                let
+                    opened =
+                        step WaitPressed bothStartModel
+
+                    confirmed =
+                        opened
+                            |> step (ConnectSourceSelected Usb)
+                            |> step ConnectDialogConfirmed
+
+                    afterConnected =
+                        step (FromJs (ConnectionState "connected" Nothing)) confirmed
+
+                    cancelled =
+                        step ConnectDialogCancelled opened
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (Just True) (Maybe.map .thenArm opened.connectDialog)
+                    , \_ -> Expect.equal Idle opened.measurement.phase
+                    , \_ -> Expect.equal (Just Usb) confirmed.settings.connectionSource
+                    , \_ -> Expect.equal True confirmed.pendingArm
+                    , \_ -> Expect.equal Armed afterConnected.measurement.phase
+                    , \_ -> Expect.equal Nothing cancelled.connectDialog
+                    , \_ -> Expect.equal Idle cancelled.measurement.phase
+                    , \_ -> Expect.equal Nothing cancelled.settings.connectionSource
+                    , \_ -> Expect.equal Disconnected cancelled.connection
+                    ]
+                    ()
+        , Test.test "確定すると接続先とアドレスが記憶され、次の接続では選択画面が開かない" <|
+            \_ ->
+                let
+                    confirmed =
+                        bothStartModel
+                            |> step ConnectPressed
+                            |> step (ConnectSourceSelected Server)
+                            |> step (ConnectAddressChanged " http://timegrapher.local/ ")
+                            |> step ConnectDialogConfirmed
+
+                    disconnected =
+                        step (FromJs (ConnectionState "disconnected" Nothing)) confirmed
+
+                    next =
+                        step ConnectPressed disconnected
+                in
+                Expect.all
+                    [ \_ -> Expect.equal Nothing confirmed.connectDialog
+                    , \_ -> Expect.equal (Just Server) confirmed.settings.connectionSource
+                    , \_ -> Expect.equal "timegrapher.local" confirmed.settings.serverAddress
+                    , \_ -> Expect.equal (Just Server) confirmed.activeSource
+                    , \_ -> Expect.equal Nothing next.connectDialog
+                    , \_ -> Expect.equal Connecting next.connection
+                    , \_ -> Expect.equal (Just Server) next.activeSource
+                    ]
+                    ()
+        , Test.test "不正なアドレスでは画面を閉じず、error が入り、接続しない" <|
+            \_ ->
+                let
+                    invalid =
+                        bothStartModel
+                            |> step ConnectPressed
+                            |> step (ConnectSourceSelected Server)
+                            |> step (ConnectAddressChanged "https://timegrapher.local")
+                            |> step ConnectDialogConfirmed
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (invalid.connectDialog /= Nothing)
+                    , \_ -> Expect.equal (Just "https:// では接続できません。ホスト名だけを入力してください。") (Maybe.andThen .error invalid.connectDialog)
+                    , \_ -> Expect.equal Disconnected invalid.connection
+                    , \_ -> Expect.equal Nothing invalid.settings.connectionSource
+                    , \_ -> Expect.equal "" invalid.settings.serverAddress
+                    , \_ -> Expect.equal False invalid.pendingArm
+                    ]
+                    ()
+        , Test.test "使える接続先が1つなら、選択画面を省いて記憶する。使えない接続先の記憶がすでにあるときは、上書きしない" <|
+            \_ ->
+                let
+                    usbOnly =
+                        step ConnectPressed startModel
+
+                    serverOnly =
+                        step ConnectPressed serverStartModel
+
+                    rememberedServer =
+                        initWith (flagsWithSettings flags (Just Server) "timegrapher.local")
+
+                    afterConnect =
+                        step ConnectPressed rememberedServer
+                in
+                Expect.all
+                    [ \_ -> Expect.equal Nothing usbOnly.connectDialog
+                    , \_ -> Expect.equal Connecting usbOnly.connection
+                    , \_ -> Expect.equal (Just Usb) usbOnly.settings.connectionSource
+                    , \_ -> Expect.equal Nothing serverOnly.connectDialog
+                    , \_ -> Expect.equal Connecting serverOnly.connection
+                    , \_ -> Expect.equal (Just Server) serverOnly.settings.connectionSource
+                    , \_ -> Expect.equal Nothing afterConnect.connectDialog
+                    , \_ -> Expect.equal Connecting afterConnect.connection
+                    , \_ -> Expect.equal (Just Server) afterConnect.settings.connectionSource
+                    , \_ -> Expect.equal "timegrapher.local" afterConnect.settings.serverAddress
+                    ]
+                    ()
+        , Test.test "Connected、Connecting、Reconnecting、再生中は、ChangeSourcePressed が効かない" <|
+            \_ ->
+                let
+                    connectedModel =
+                        step (FromJs (ConnectionState "connected" Nothing)) bothStartModel
+
+                    connectingModel =
+                        step ConnectPressed (initWith (flagsWithSettings bothFlags (Just Usb) ""))
+
+                    reconnectingModel =
+                        step (FromJs (ConnectionState "reconnecting" Nothing))
+                            (step (FromJs (ConnectionState "connected" Nothing)) serverStartModel)
+
+                    replayBytes =
+                        BytesEncode.encode (BytesEncode.sequence [ BytesEncode.unsignedInt8 0x1D ])
+
+                    playingModel =
+                        step (FileLoaded replayBytes) bothStartModel
+                in
+                Expect.all
+                    [ \_ -> Expect.equal Nothing (step ChangeSourcePressed connectedModel).connectDialog
+                    , \_ -> Expect.equal Nothing (step ChangeSourcePressed connectingModel).connectDialog
+                    , \_ -> Expect.equal Nothing (step ChangeSourcePressed reconnectingModel).connectDialog
+                    , \_ -> Expect.equal Nothing (step ChangeSourcePressed playingModel).connectDialog
+                    , \_ -> Expect.equal True playingModel.playing
+                    ]
+                    ()
+        , Test.test "USBもサーバーも使えないときだけ Unsupported" <|
+            \_ ->
+                let
+                    init serial server =
+                        Tuple.first (Main.initModel { flags | serialSupported = serial, serverSupported = server })
+
+                    check serial server expected =
+                        Expect.equal expected (init serial server).connection
+                in
+                Expect.all
+                    [ \_ -> check False False Unsupported
+                    , \_ -> check True False Disconnected
+                    , \_ -> check False True Disconnected
+                    , \_ -> check True True Disconnected
+                    ]
+                    ()
+        , Test.test "生データの再生を始めると、選択画面を閉じる" <|
+            \_ ->
+                let
+                    opened =
+                        step ConnectPressed bothStartModel
+
+                    replayBytes =
+                        BytesEncode.encode (BytesEncode.sequence [ BytesEncode.unsignedInt8 0x1D ])
+
+                    replaying =
+                        step (FileLoaded replayBytes) opened
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (opened.connectDialog /= Nothing)
+                    , \_ -> Expect.equal Nothing replaying.connectDialog
+                    , \_ -> Expect.equal True replaying.playing
+                    ]
+                    ()
+        , Test.test "connected になると pi- で始まるエラーと port-lost が消える" <|
+            \_ ->
+                let
+                    withErrors =
+                        bothStartModel
+                            |> step (FromJs (ErrorCode "pi-unreachable"))
+                            |> step (FromJs (ErrorCode "pi-device-missing"))
+                            |> step (FromJs (ErrorCode "port-lost"))
+                            |> step (FromJs (ErrorCode "serial-error"))
+
+                    connectedModel =
+                        step (FromJs (ConnectionState "connected" Nothing)) withErrors
+                in
+                Expect.equal [ "serial-error" ] connectedModel.errors
         ]

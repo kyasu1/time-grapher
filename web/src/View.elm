@@ -1,6 +1,7 @@
 module View exposing (view, ViewModel)
 
 import Array
+import ConnectionChoice
 import File
 import Graph
 import Html
@@ -8,17 +9,21 @@ import Html.Attributes as Attr
 import Html.Events as Events
 import Instrument
 import Json.Decode
-import Msg exposing (Msg(..), SaveDialog)
+import Msg exposing (ConnectDialog, Msg(..), SaveDialog)
 import PrintGraph
 import RateLine
 import Svg
 import Svg.Attributes as A
-import Types exposing (Connection(..), EndReason(..), Measurement, Orientation(..), Phase(..), PrintPosition(..), RateLine, Settings, Warning)
+import Types exposing (Connection(..), ConnectionSource(..), EndReason(..), Measurement, Orientation(..), Phase(..), PrintPosition(..), RateLine, Settings, Warning)
 
 
 type alias ViewModel =
     { title : String
     , connection : Connection
+    , activeSource : Maybe ConnectionSource
+    , environment : ConnectionChoice.Environment
+    , copySupported : Bool
+    , connectDialog : Maybe ConnectDialog
     , measurement : Measurement
     , settings : Settings
     , rateLines : List RateLine
@@ -44,6 +49,7 @@ view model =
     Html.div [ Attr.class "app-root" ]
         [ Html.div [ Attr.class "screen-only" ]
             [ headerView model
+            , connectDialogView model
             , runBandView model
             , progressView model
             , noticesView model
@@ -61,10 +67,34 @@ headerView model =
         , connectionView model
         , Html.div [ Attr.class "out" ]
             [ noRowsButton "保存" (Array.isEmpty model.measurement.rows) SavePressed
-            , noRowsButton "コピー" (Array.isEmpty model.measurement.rows) CopyPressed
+            , copyButton model
             , noRowsButton "印刷" (Array.isEmpty model.measurement.rows) PrintPressed
             ]
         ]
+
+
+copyButton : ViewModel -> Html.Html Msg
+copyButton model =
+    let
+        disabled =
+            Array.isEmpty model.measurement.rows || not model.copySupported
+
+        attrs =
+            [ Attr.type_ "button"
+            , Attr.class "out-btn"
+            , Attr.disabled disabled
+            , Events.onClick CopyPressed
+            ]
+                ++ (if model.copySupported then
+                        []
+
+                    else
+                        [ Attr.title "HTTP接続ではコピーを使えません。［保存］をお使いください。"
+                        , Attr.attribute "aria-describedby" "copy-note"
+                        ]
+                   )
+    in
+    Html.button attrs [ Html.text "コピー" ]
 
 
 connectionView : ViewModel -> Html.Html Msg
@@ -78,6 +108,9 @@ connectionView model =
 
         label =
             connectionLabel model.connection lost
+
+        source =
+            shownSource model
 
         action =
             case model.connection of
@@ -97,14 +130,15 @@ connectionView model =
         [ Attr.id "connection"
         , Attr.class "conn"
         , Attr.attribute "data-connection" key
+        , Attr.attribute "data-source" (sourceKey source)
         ]
-        [ Html.span
+        ([ Html.span
             [ Attr.class "conn-state"
             , Attr.attribute "role" "status"
             , Attr.attribute "aria-live" "polite"
             ]
-            [ connectionIcon key, Html.text label ]
-        , case action of
+            (stateContent model key label source)
+         , case action of
             Just ( text, msg ) ->
                 Html.button
                     [ Attr.type_ "button"
@@ -115,6 +149,279 @@ connectionView model =
 
             Nothing ->
                 Html.text ""
+         ]
+            ++ changeSourceViews model
+        )
+
+
+shownSource : ViewModel -> Maybe ConnectionSource
+shownSource model =
+    if model.connection == Unsupported then
+        Nothing
+
+    else if model.connection == Disconnected then
+        ConnectionChoice.effectiveSource model.environment model.settings
+
+    else
+        model.activeSource
+
+
+sourceKey : Maybe ConnectionSource -> String
+sourceKey source =
+    case source of
+        Just Usb ->
+            "usb"
+
+        Just Server ->
+            "server"
+
+        Nothing ->
+            "none"
+
+
+sourceLabel : ConnectionSource -> String
+sourceLabel source =
+    case source of
+        Usb ->
+            "USB"
+
+        Server ->
+            "サーバー"
+
+
+addressText : ViewModel -> String
+addressText model =
+    ConnectionChoice.effectiveAddress model.environment model.settings
+
+
+stateContent : ViewModel -> String -> String -> Maybe ConnectionSource -> List (Html.Html Msg)
+stateContent model key label source =
+    case source of
+        Nothing ->
+            if model.connection == Unsupported then
+                [ Html.span [ Attr.class "conn-icon" ] [ connectionIcon key ]
+                , Html.span [ Attr.class "conn-label" ] [ Html.text label ]
+                ]
+
+            else
+                [ Html.span [ Attr.class "conn-label" ] [ Html.text "接続先は未選択" ] ]
+
+        Just s ->
+            [ Html.span [ Attr.class "conn-source" ]
+                [ sourceIcon s
+                , Html.span [] [ Html.text (sourceLabel s) ]
+                ]
+            , Html.span [ Attr.class "sr-only" ] [ Html.text "、" ]
+            , Html.span [ Attr.class "conn-icon" ] [ connectionIcon key ]
+            , Html.span [ Attr.class "conn-label" ] [ Html.text label ]
+            ]
+                ++ (case s of
+                        Server ->
+                            [ Html.span [ Attr.class "conn-address" ] [ Html.text (addressText model) ] ]
+
+                        Usb ->
+                            []
+                   )
+
+
+sourceIcon : ConnectionSource -> Html.Html Msg
+sourceIcon source =
+    let
+        svg attrs children =
+            Svg.svg
+                ([ A.viewBox "0 0 16 16"
+                 , Attr.attribute "aria-hidden" "true"
+                 ]
+                    ++ attrs
+                )
+                children
+    in
+    case source of
+        Usb ->
+            svg []
+                [ Svg.path
+                    [ A.d "M5 6V3M11 6V3M4 6h8v4.5A2.5 2.5 0 0 1 9.5 13h-3A2.5 2.5 0 0 1 4 10.5z"
+                    , A.fill "none"
+                    , A.stroke "currentColor"
+                    , A.strokeWidth "1.6"
+                    ]
+                    []
+                ]
+
+        Server ->
+            svg []
+                [ Svg.path
+                    [ A.d "M3 4a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM3 10a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"
+                    , A.fill "none"
+                    , A.stroke "currentColor"
+                    , A.strokeWidth "1.6"
+                    ]
+                    []
+                ]
+
+
+changeSourceViews : ViewModel -> List (Html.Html Msg)
+changeSourceViews model =
+    if model.connection == Unsupported then
+        []
+
+    else
+        let
+            connecting =
+                model.connection /= Disconnected
+
+            disabled =
+                model.playing || connecting
+
+            hint =
+                "切断すると変更できます"
+
+            attrs =
+                [ Attr.id "change-source"
+                , Attr.type_ "button"
+                , Attr.class "plain"
+                , Attr.disabled disabled
+                , Events.onClick ChangeSourcePressed
+                ]
+                    ++ (if connecting then
+                            [ Attr.attribute "title" hint
+                            , Attr.attribute "aria-describedby" "change-source-hint"
+                            ]
+                        else
+                            []
+                       )
+        in
+        [ Html.button attrs [ Html.text "接続先を変更" ] ]
+            ++ (if connecting then
+                    [ Html.span
+                        [ Attr.id "change-source-hint"
+                        , Attr.class "sr-only"
+                        ]
+                        [ Html.text hint ]
+                    ]
+
+                else
+                    []
+               )
+
+
+connectDialogView : ViewModel -> Html.Html Msg
+connectDialogView model =
+    case model.connectDialog of
+        Nothing ->
+            Html.text ""
+
+        Just dialog ->
+            let
+                usbUsable =
+                    ConnectionChoice.usable model.environment Usb
+
+                serverUsable =
+                    ConnectionChoice.usable model.environment Server
+
+                usbReason =
+                    "この開き方ではUSBを使えません。PCの localhost で、ChromeまたはEdgeを使って開いてください。"
+
+                serverReason =
+                    "HTTPSで開いた画面からは、サーバーに接続できません。"
+
+                confirmLabel =
+                    if dialog.thenArm then
+                        "接続して待機"
+
+                    else
+                        "接続"
+
+                dialogError =
+                    case dialog.error of
+                        Just message ->
+                            [ Html.span
+                                [ Attr.id "connect-error"
+                                , Attr.class "connect-error"
+                                , Attr.attribute "role" "alert"
+                                ]
+                                [ Html.text message ]
+                            ]
+
+                        Nothing ->
+                            []
+            in
+            Html.div
+                [ Attr.id "connect-dialog"
+                , Attr.class "connect-dialog"
+                , Attr.attribute "role" "dialog"
+                , Attr.attribute "aria-modal" "true"
+                , Attr.attribute "aria-labelledby" "connect-dialog-title"
+                ]
+                [ Html.div [ Attr.class "connect-dialog-body" ]
+                    ([ Html.h2 [ Attr.id "connect-dialog-title" ] [ Html.text "接続先を選んでください" ]
+                     , Html.div [ Attr.class "connect-options" ]
+                        [ connectOption "usb" "USB" "このPCにつないだWT-2000" (dialog.source == Usb) usbUsable usbReason Usb
+                        , connectOption "server" "サーバー" "LANの中継サーバー" (dialog.source == Server) serverUsable serverReason Server
+                        ]
+                     , Html.div [ Attr.class "connect-address-row" ]
+                        [ Html.label [ Attr.for "server-address" ] [ Html.text "アドレス" ]
+                        , Html.input
+                            [ Attr.id "server-address"
+                            , Attr.type_ "text"
+                            , Attr.value dialog.address
+                            , Attr.disabled (dialog.source /= Server)
+                            , Attr.attribute "aria-describedby"
+                                (if dialog.error /= Nothing then
+                                    "connect-error"
+
+                                 else
+                                    ""
+                                )
+                            , Events.onInput ConnectAddressChanged
+                            ]
+                            []
+                        ]
+                     ]
+                        ++ dialogError
+                        ++ [ Html.div [ Attr.class "connect-actions" ]
+                            [ Html.button
+                                [ Attr.id "connect-cancel"
+                                , Attr.type_ "button"
+                                , Attr.class "plain"
+                                , Events.onClick ConnectDialogCancelled
+                                ]
+                                [ Html.text "キャンセル" ]
+                            , Html.button
+                                [ Attr.id "connect-confirm"
+                                , Attr.type_ "button"
+                                , Attr.class "go"
+                                , Events.onClick ConnectDialogConfirmed
+                                ]
+                                [ Html.text confirmLabel ]
+                            ]
+                           ]
+                    )
+                ]
+
+
+connectOption : String -> String -> String -> Bool -> Bool -> String -> ConnectionSource -> Html.Html Msg
+connectOption value label description checked usable reason source =
+    Html.label [ Attr.class "connect-option" ]
+        [ Html.input
+            [ Attr.type_ "radio"
+            , Attr.name "connect-source"
+            , Attr.value value
+            , Attr.checked checked
+            , Attr.disabled (not usable)
+            , Attr.attribute "aria-label" label
+            , Events.onCheck (\_ -> ConnectSourceSelected source)
+            ]
+            []
+        , Html.span [ Attr.class "connect-option-text" ]
+            [ Html.span [ Attr.class "connect-option-name" ] [ Html.text label ]
+            , Html.span [ Attr.class "connect-option-desc" ] [ Html.text description ]
+            , if usable then
+                Html.text ""
+
+              else
+                Html.span [ Attr.class "connect-reason" ] [ Html.text reason ]
+            ]
         ]
 
 
@@ -468,6 +775,7 @@ noticesView model =
     Html.div [ Attr.class "notices" ]
         (saveDialogView model.saveDialog
             ++ unsupportedNoteView model.connection
+            ++ copyNoteView model.copySupported
             ++ errorView model
             ++ warningView model.warnings
             ++ staleView model.stale
@@ -490,6 +798,17 @@ unsupportedNoteView connection =
 
     else
         []
+
+
+copyNoteView : Bool -> List (Html.Html Msg)
+copyNoteView copySupported =
+    if copySupported then
+        []
+
+    else
+        [ Html.p [ Attr.id "copy-note", Attr.class "note info" ]
+            [ Html.text "HTTP接続ではコピーを使えません。［保存］をお使いください。" ]
+        ]
 
 
 staleView : Bool -> List (Html.Html Msg)
@@ -602,7 +921,7 @@ errorView model =
                 (\code ->
                     Html.div [ Attr.class "error-row" ]
                         [ Html.span [] [ Html.text (Graph.errorText code) ]
-                        , if code == "port-lost" && model.connection == Disconnected then
+                        , if (code == "port-lost" || code == "pi-gap") && model.connection == Disconnected then
                             Html.button
                                 [ Attr.id "reconnect"
                                 , Attr.type_ "button"
@@ -611,6 +930,16 @@ errorView model =
                                 , Events.onClick ConnectPressed
                                 ]
                                 [ Html.text "再接続" ]
+
+                          else if code == "pi-unreachable" || String.startsWith "pi-device-" code then
+                            Html.button
+                                [ Attr.id "change-source-error"
+                                , Attr.type_ "button"
+                                , Attr.class "plain"
+                                , Attr.disabled model.playing
+                                , Events.onClick ChangeSourcePressed
+                                ]
+                                [ Html.text "接続先を変更" ]
 
                           else
                             Html.text ""

@@ -1,11 +1,11 @@
-module Msg exposing (Msg(..), DragState(..), SaveDialog)
+module Msg exposing (Msg(..), DragState(..), SaveDialog, ConnectDialog)
 
 import Array exposing (Array)
 import Bytes
 import File exposing (File)
 import Ports exposing (FromJs)
 import Time
-import Types exposing (Orientation, Point, PrintPosition)
+import Types exposing (ConnectionSource, Orientation, Point, PrintPosition)
 
 
 type Msg
@@ -13,6 +13,11 @@ type Msg
     | FromJs FromJs
     | ConnectPressed
     | DisconnectPressed
+    | ChangeSourcePressed
+    | ConnectSourceSelected ConnectionSource
+    | ConnectAddressChanged String
+    | ConnectDialogConfirmed
+    | ConnectDialogCancelled
     | WaitPressed
     | ResetPressed
     | TitleChanged String
@@ -57,4 +62,12 @@ type DragState
 type alias SaveDialog =
     { filename : String
     , initial : String
+    }
+
+
+type alias ConnectDialog =
+    { source : ConnectionSource
+    , address : String
+    , thenArm : Bool
+    , error : Maybe String
     }

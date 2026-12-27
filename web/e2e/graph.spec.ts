@@ -39,8 +39,17 @@ function rowBytes(): number[] {
   ];
 }
 
-async function installFakeSerial(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+async function installFakeSerial(page: Page, rememberUsb = true): Promise<void> {
+  await page.addInitScript((remember: boolean) => {
+    if (remember) {
+      try {
+        if (localStorage.getItem('time-grapher.settings') === null) {
+          localStorage.setItem('time-grapher.settings', JSON.stringify({ connectionSource: 'usb' }));
+        }
+      } catch {
+        /* ignore */
+      }
+    }
     interface FakePort {
       readable: ReadableStream<Uint8Array>;
       open: () => Promise<void>;
@@ -136,7 +145,7 @@ async function installFakeSerial(page: Page): Promise<void> {
         state.currentPort?._lost();
       },
     };
-  });
+  }, rememberUsb);
 }
 
 async function disableSerial(page: Page): Promise<void> {
@@ -170,12 +179,17 @@ async function connectionInfo(page: Page) {
     const el = document.getElementById('connection');
     if (!el) return null;
     const state = el.querySelector('.conn-state');
-    const svg = state?.querySelector('svg');
-    const button = el.querySelector('button');
+    const sourceEl = el.querySelector('.conn-source');
+    const addressEl = el.querySelector('.conn-address');
+    const labelEl = el.querySelector('.conn-label');
+    const svg = el.querySelector('.conn-icon svg');
+    const button = el.querySelector('button:not(#change-source)');
     const style = getComputedStyle(el);
     const svgStyle = svg ? getComputedStyle(svg) : null;
     return {
-      text: (state?.textContent ?? '').trim(),
+      text: (labelEl?.textContent ?? '').trim(),
+      source: (sourceEl?.textContent ?? '').trim(),
+      address: (addressEl?.textContent ?? '').trim(),
       background: style.backgroundColor,
       color: style.color,
       borderStyle: style.borderTopStyle,
@@ -1835,7 +1849,15 @@ test('接続の6通りの表示が、文言・色・印で区別される', asyn
 
 test('非対応ブラウザの表示と、再生・保存が使えること', async ({ page }) => {
   await disableSerial(page);
-  await openApp(page);
+  await page.route('https://app.test/**', async (route) => {
+    const url = new URL(route.request().url());
+    const response = await route.fetch({
+      url: `http://localhost:5173${url.pathname}${url.search}`,
+    });
+    await route.fulfill({ response });
+  });
+  await page.goto('https://app.test/');
+  await expect(page.getByRole('heading', { name: 'Time Grapher' })).toBeVisible();
   const info = await connectionInfo(page);
   expect(info).toMatchObject({
     text: 'このブラウザは非対応',
@@ -1852,6 +1874,101 @@ test('非対応ブラウザの表示と、再生・保存が使えること', as
   expect(run.mainDisabled).toBe(true);
   await replay(page, fixture('rate0.bin'));
   await expect(page.locator('#graph')).toBeVisible();
+});
+
+test('接続先が未選択なら選択画面が開き、USBを選んで接続でき、再読み込み後も記憶される', async ({
+  page,
+}) => {
+  await installFakeSerial(page, false);
+  await openApp(page);
+
+  const connection = page.locator('#connection');
+  await expect(connection).toHaveAttribute('data-connection', 'off');
+  await expect(connection).toHaveAttribute('data-source', 'none');
+  await expect(connection.locator('.conn-label')).toHaveText('接続先は未選択');
+  await expect(connection.locator('.conn-source')).toHaveCount(0);
+  await expect(connection.locator('.conn-icon')).toHaveCount(0);
+
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  const dialog = page.locator('#connect-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute('role', 'dialog');
+  await expect(page.locator('#connect-dialog-title')).toHaveText('接続先を選んでください');
+  await expect(page.locator('input[name="connect-source"]')).toHaveCount(2);
+  await expect(page.locator('input[name="connect-source"][value="usb"]')).toBeChecked();
+  await expect(page.locator('#server-address')).toBeDisabled();
+  await expect(page.locator('#connect-confirm')).toHaveText('接続');
+  await expect(page.locator('#connect-cancel')).toHaveText('キャンセル');
+  await expect(connection).toHaveAttribute('data-connection', 'off');
+  await expect(connection.locator('.conn-label')).toHaveText('接続先は未選択');
+
+  await page.locator('#connect-confirm').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(connection).toHaveAttribute('data-source', 'usb');
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続済み');
+  const info = await connectionInfo(page);
+  expect(info?.source).toBe('USB');
+  await expect(connection.locator('.conn-source svg')).toHaveCount(1);
+
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Time Grapher' })).toBeVisible();
+  await expect(connection).toHaveAttribute('data-source', 'usb');
+  await expect(connection.locator('.conn-source')).toContainText('USB');
+  await expect(connection.locator('.conn-label')).toHaveText('未接続');
+
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await expect(page.locator('#connect-dialog')).toHaveCount(0);
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続済み');
+  expect((await connectionInfo(page))?.source).toBe('USB');
+});
+
+test('接続先の選択画面はEscで取り消し、接続も記憶もしない', async ({ page }) => {
+  await installFakeSerial(page, false);
+  await openApp(page);
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await expect(page.locator('#connect-dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#connect-dialog')).toHaveCount(0);
+  await expect(page.locator('#connection')).toHaveAttribute('data-source', 'none');
+  await expect(page.locator('#connection')).toHaveAttribute('data-connection', 'off');
+  await expect(page.locator('#connection .conn-label')).toHaveText('接続先は未選択');
+  expect(await page.evaluate(() => localStorage.getItem('time-grapher.settings'))).toBeNull();
+});
+
+test('［接続先を変更］は接続中は無効で、未接続のときだけ使える', async ({ page }) => {
+  await installFakeSerial(page, false);
+  await openApp(page);
+  const change = page.locator('#change-source');
+  await expect(change).toBeEnabled();
+  expect(await change.getAttribute('title')).toBeNull();
+  await expect(page.locator('#change-source-hint')).toHaveCount(0);
+
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await fakeSerial(page, 'setHoldRequest', true);
+  await page.locator('#connect-confirm').click();
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続しています…');
+  await expect(change).toBeDisabled();
+  await expect(change).toHaveAttribute('title', '切断すると変更できます');
+  await expect(change).toHaveAttribute('aria-describedby', 'change-source-hint');
+  await expect(page.locator('#change-source-hint')).toHaveText('切断すると変更できます');
+
+  await fakeSerial(page, 'resolveRequest');
+  await fakeSerial(page, 'setHoldRequest', false);
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('接続済み');
+  await expect(change).toBeDisabled();
+  await expect(change).toHaveAttribute('title', '切断すると変更できます');
+
+  await page.getByRole('button', { name: '切断', exact: true }).click();
+  await expect.poll(async () => (await connectionInfo(page))?.text).toBe('未接続');
+  await expect(change).toBeEnabled();
+  expect(await change.getAttribute('title')).toBeNull();
+  await expect(page.locator('#change-source-hint')).toHaveCount(0);
+
+  await change.click();
+  await expect(page.locator('#connect-dialog')).toBeVisible();
+  await expect(page.locator('input[name="connect-source"][value="usb"]')).toBeChecked();
+  await page.locator('#connect-cancel').click();
+  await expect(page.locator('#connect-dialog')).toHaveCount(0);
 });
 
 test('測定の帯の見出しと主ボタンが8章の表と一致する（再生）', async ({ page }) => {

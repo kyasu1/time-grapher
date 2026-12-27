@@ -1,9 +1,11 @@
 import './styles.css';
 import { Elm } from './Main.elm';
 import { Serial } from './serial';
+import { PiSource } from './pi-source';
 import { Capture, captureFilename } from './capture';
 import { svgToPngBlob, downloadPng, copyPng, printGraph } from './export';
 import { decodeShiftJis } from './text';
+import { readEnvironment } from './environment';
 
 const appEl = document.getElementById('app')!;
 const capture = new Capture();
@@ -19,10 +21,27 @@ function send(msg: Record<string, unknown>): void {
   app?.ports.fromJs.send(msg);
 }
 
+let activeSource: 'usb' | 'server' | null = null;
+
+function handleConnection(state: string, reason: string | null): void {
+  if (state === 'disconnected') {
+    activeSource = null;
+  }
+  send({ tag: 'connection', state, reason });
+}
+
 const serial = new Serial(capture, {
-  onConnection: (state, reason) => send({ tag: 'connection', state, reason }),
+  onConnection: handleConnection,
   onBytes: (bytes) => send({ tag: 'bytes', bytes }),
   onWarning: (code) => send({ tag: 'serialWarning', code }),
+  onError: (code) => send({ tag: 'error', code }),
+  onCapture: (bytes, full) => send({ tag: 'captureSize', bytes, full }),
+});
+
+const pi = new PiSource(capture, {
+  onConnection: handleConnection,
+  onBytes: (bytes, at) => send({ tag: 'bytes', bytes, at }),
+  onClock: (now) => send({ tag: 'clock', now }),
   onError: (code) => send({ tag: 'error', code }),
   onCapture: (bytes, full) => send({ tag: 'captureSize', bytes, full }),
 });
@@ -84,12 +103,17 @@ function saveCapture(): void {
   }
 }
 
+const environment = readEnvironment(document, window.location, window.isSecureContext);
+
 app = Elm.Main.init({
   node: appEl,
   flags: {
     serialSupported: Serial.supported(),
     grantedPortCount: await Serial.grantedCount(),
     settings: loadSettings(),
+    serverSupported: environment.serverSupported,
+    servedFrom: environment.servedFrom,
+    copySupported: environment.copySupported,
   },
 });
 
@@ -97,12 +121,25 @@ app.ports.toJs.subscribe((value: unknown) => {
   const msg = value as Record<string, unknown>;
   const tag = String(msg.tag ?? '');
   switch (tag) {
-    case 'connect':
+    case 'connect': {
       // requestPort() がユーザー操作内で同期的に呼ばれるよう、そのまま呼ぶ。
-      void serial.connect(msg.mode === 'granted' ? 'granted' : 'request');
+      const mode = msg.mode === 'granted' ? 'granted' : 'request';
+      if (msg.source === 'server') {
+        activeSource = 'server';
+        pi.connect(typeof msg.address === 'string' ? msg.address : '');
+      } else {
+        activeSource = 'usb';
+        void serial.connect(mode);
+      }
       break;
+    }
     case 'disconnect':
-      void serial.disconnect();
+      if (activeSource === 'server') {
+        pi.disconnect();
+      } else {
+        void serial.disconnect();
+      }
+      activeSource = null;
       break;
     case 'decodeText': {
       const bytes = Uint8Array.from(msg.bytes as number[]);
@@ -140,6 +177,13 @@ app.ports.toJs.subscribe((value: unknown) => {
   }
 });
 
+window.addEventListener('online', () => pi.checkNow());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    pi.checkNow();
+  }
+});
+
 // SVG ハンドルへのドラッグ中のポインターキャプチャを TypeScript の委譲リスナーで行う。
 document.addEventListener('pointerdown', (e) => {
   const target = e.target as Element | null;
@@ -174,10 +218,16 @@ document.addEventListener('focusin', (e) => {
 // ショートカットと、測定線ハンドル上の矢印キーの既定動作を抑止する。
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-    const cancel = document.getElementById('save-cancel');
-    if (cancel instanceof HTMLButtonElement) {
+    const saveCancel = document.getElementById('save-cancel');
+    if (saveCancel instanceof HTMLButtonElement) {
       e.preventDefault();
-      cancel.click();
+      saveCancel.click();
+      return;
+    }
+    const connectCancel = document.getElementById('connect-cancel');
+    if (connectCancel instanceof HTMLButtonElement) {
+      e.preventDefault();
+      connectCancel.click();
       return;
     }
   }

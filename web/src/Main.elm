@@ -21,7 +21,7 @@ import File
 import Geometry
 import Json.Decode
 import Measurement
-import Msg exposing (DragState(..), Msg(..), SaveDialog)
+import Msg exposing (ConnectDialog, DragState(..), Msg(..), SaveDialog)
 import Ports exposing (FromJs(..))
 import Protocol
 import RateLine
@@ -38,6 +38,7 @@ type alias Model =
     , activeSource : Maybe ConnectionSource
     , environment : ConnectionChoice.Environment
     , copySupported : Bool
+    , connectDialog : Maybe ConnectDialog
     , measurement : Measurement
     , settings : Settings
     , parser : Protocol.Parser
@@ -118,6 +119,7 @@ initModel flags =
             , activeSource = Nothing
             , environment = environment
             , copySupported = flags.copySupported
+            , connectDialog = Nothing
             , measurement = Measurement.initial
             , settings = settings
             , parser = Protocol.initial
@@ -199,6 +201,10 @@ viewModel m =
     in
     { title = m.title
     , connection = m.connection
+    , activeSource = m.activeSource
+    , environment = m.environment
+    , copySupported = m.copySupported
+    , connectDialog = m.connectDialog
     , measurement = m.measurement
     , settings = m.settings
     , rateLines = m.rateLines
@@ -250,26 +256,7 @@ update msg model =
             handleFromJs fromJs model
 
         ConnectPressed ->
-            if model.playing || model.connection /= Disconnected then
-                ( model, Cmd.none )
-
-            else
-                case ConnectionChoice.effectiveSource model.environment model.settings of
-                    Nothing ->
-                        ( model, Cmd.none )
-
-                    Just source ->
-                        let
-                            ( updatedModel, connectCmd ) =
-                                beginConnection "request" source model
-                        in
-                        ( { updatedModel
-                            | pendingArm = False
-                            , parser = Protocol.reset updatedModel.parser
-                            , errors = removeError "port-open-failed" updatedModel.errors
-                          }
-                        , connectCmd
-                        )
+            connectOrDialog False model
 
         DisconnectPressed ->
             if model.playing || (model.connection /= Connected && model.connection /= Connecting && model.connection /= Reconnecting) then
@@ -279,6 +266,46 @@ update msg model =
                 ( { model | connection = Disconnecting, pendingArm = False }
                 , Ports.toJs Ports.encodeDisconnect
                 )
+
+        ChangeSourcePressed ->
+            if model.playing || model.connection /= Disconnected || model.connectDialog /= Nothing then
+                ( model, Cmd.none )
+
+            else
+                openConnectDialog False
+                    (ConnectionChoice.effectiveSource model.environment model.settings)
+                    (ConnectionChoice.effectiveAddress model.environment model.settings)
+                    model
+
+        ConnectSourceSelected source ->
+            case model.connectDialog of
+                Nothing ->
+                    ( model, Cmd.none )
+
+                Just dialog ->
+                    if ConnectionChoice.usable model.environment source then
+                        ( { model | connectDialog = Just { dialog | source = source, error = Nothing } }
+                        , Cmd.none
+                        )
+
+                    else
+                        ( model, Cmd.none )
+
+        ConnectAddressChanged text ->
+            case model.connectDialog of
+                Nothing ->
+                    ( model, Cmd.none )
+
+                Just dialog ->
+                    ( { model | connectDialog = Just { dialog | address = text, error = Nothing } }
+                    , Cmd.none
+                    )
+
+        ConnectDialogConfirmed ->
+            confirmConnectDialog model
+
+        ConnectDialogCancelled ->
+            ( { model | connectDialog = Nothing }, Cmd.none )
 
         WaitPressed ->
             waitPressed model
@@ -356,7 +383,7 @@ update msg model =
                     ( model, Cmd.none )
 
         CopyPressed ->
-            if Array.isEmpty model.measurement.rows then
+            if Array.isEmpty model.measurement.rows || not model.copySupported then
                 ( model, Cmd.none )
 
             else
@@ -558,19 +585,176 @@ armOrConnect model =
             armModel model
 
         Disconnected ->
-            case ConnectionChoice.effectiveSource model.environment model.settings of
-                Nothing ->
-                    ( model, Cmd.none )
-
-                Just source ->
-                    let
-                        ( updatedModel, connectCmd ) =
-                            beginConnection "request" source model
-                    in
-                    ( { updatedModel | pendingArm = True }, connectCmd )
+            connectOrDialog True model
 
         _ ->
             ( model, Cmd.none )
+
+
+connectOrDialog : Bool -> Model -> ( Model, Cmd Msg )
+connectOrDialog thenArm model =
+    if model.playing || model.connection /= Disconnected || model.connectDialog /= Nothing then
+        ( model, Cmd.none )
+
+    else
+        let
+            source =
+                ConnectionChoice.effectiveSource model.environment model.settings
+
+            address =
+                ConnectionChoice.effectiveAddress model.environment model.settings
+        in
+        case source of
+            Nothing ->
+                openConnectDialog thenArm Nothing address model
+
+            Just Usb ->
+                connectDirectly thenArm Usb model
+
+            Just Server ->
+                if address == "" then
+                    openConnectDialog thenArm (Just Server) address model
+
+                else
+                    connectDirectly thenArm Server model
+
+
+openConnectDialog : Bool -> Maybe ConnectionSource -> String -> Model -> ( Model, Cmd Msg )
+openConnectDialog thenArm maybeSource address model =
+    let
+        source =
+            case maybeSource of
+                Just s ->
+                    s
+
+                Nothing ->
+                    if model.environment.serialSupported then
+                        Usb
+
+                    else
+                        Server
+    in
+    ( { model
+        | connectDialog =
+            Just
+                { source = source
+                , address = address
+                , thenArm = thenArm
+                , error = Nothing
+                }
+      }
+    , Cmd.none
+    )
+
+
+connectDirectly : Bool -> ConnectionSource -> Model -> ( Model, Cmd Msg )
+connectDirectly thenArm source model =
+    let
+        remember =
+            model.settings.connectionSource == Nothing
+
+        currentSettings =
+            model.settings
+
+        settings =
+            if remember then
+                { currentSettings | connectionSource = Just source }
+
+            else
+                currentSettings
+
+        modelWithSettings =
+            { model | settings = settings }
+
+        ( updatedModel, connectCmd ) =
+            startConnection "request" thenArm source modelWithSettings
+    in
+    if remember then
+        ( updatedModel
+        , Cmd.batch
+            [ connectCmd
+            , Ports.toJs (Ports.encodeSaveSettings settings)
+            ]
+        )
+
+    else
+        ( updatedModel, connectCmd )
+
+
+confirmConnectDialog : Model -> ( Model, Cmd Msg )
+confirmConnectDialog model =
+    case model.connectDialog of
+        Nothing ->
+            ( model, Cmd.none )
+
+        Just dialog ->
+            case dialog.source of
+                Usb ->
+                    let
+                        currentSettings =
+                            model.settings
+
+                        settings =
+                            { currentSettings | connectionSource = Just Usb }
+
+                        modelWithSettings =
+                            { model | settings = settings, connectDialog = Nothing }
+
+                        ( updatedModel, connectCmd ) =
+                            startConnection "request" dialog.thenArm Usb modelWithSettings
+                    in
+                    ( updatedModel
+                    , Cmd.batch
+                        [ connectCmd
+                        , Ports.toJs (Ports.encodeSaveSettings settings)
+                        ]
+                    )
+
+                Server ->
+                    case ConnectionChoice.parseAddress dialog.address of
+                        Err message ->
+                            ( { model | connectDialog = Just { dialog | error = Just message } }
+                            , Cmd.none
+                            )
+
+                        Ok address ->
+                            let
+                                currentSettings =
+                                    model.settings
+
+                                settings =
+                                    { currentSettings
+                                        | connectionSource = Just Server
+                                        , serverAddress = address
+                                    }
+
+                                modelWithSettings =
+                                    { model | settings = settings, connectDialog = Nothing }
+
+                                ( updatedModel, connectCmd ) =
+                                    startConnection "request" dialog.thenArm Server modelWithSettings
+                            in
+                            ( updatedModel
+                            , Cmd.batch
+                                [ connectCmd
+                                , Ports.toJs (Ports.encodeSaveSettings settings)
+                                ]
+                            )
+
+
+startConnection : String -> Bool -> ConnectionSource -> Model -> ( Model, Cmd Msg )
+startConnection mode thenArm source model =
+    let
+        ( updatedModel, connectCmd ) =
+            beginConnection mode source model
+    in
+    ( { updatedModel
+        | pendingArm = thenArm
+        , parser = Protocol.reset updatedModel.parser
+        , errors = removeError "port-open-failed" updatedModel.errors
+      }
+    , connectCmd
+    )
 
 
 beginConnection : String -> ConnectionSource -> Model -> ( Model, Cmd Msg )
@@ -647,6 +831,7 @@ resetModel model =
         , lastDataTime = Nothing
         , stale = False
         , saveDialog = Nothing
+        , connectDialog = Nothing
         , notice = Nothing
         , finishNotice = Nothing
         , playing = False
@@ -683,7 +868,9 @@ handleFromJs fromJs model =
                         base =
                             { model
                                 | connection = Connected
-                                , errors = removeErrors [ "port-open-failed", "port-lost" ] model.errors
+                                , errors =
+                                    removePiErrors
+                                        (removeErrors [ "port-open-failed", "port-lost" ] model.errors)
                             }
                     in
                     if model.pendingArm && not model.playing then
@@ -845,6 +1032,11 @@ removeErrors codes errors =
     List.filter (\e -> not (List.member e codes)) errors
 
 
+removePiErrors : List String -> List String
+removePiErrors errors =
+    List.filter (\e -> not (String.startsWith "pi-" e)) errors
+
+
 addError : String -> Model -> Model
 addError code model =
     if List.member code model.errors then
@@ -865,7 +1057,7 @@ handleShortcut action model =
                 openSaveDialog model
 
         "copy" ->
-            if Array.isEmpty model.measurement.rows then
+            if Array.isEmpty model.measurement.rows || not model.copySupported then
                 ( model, Cmd.none )
 
             else
@@ -1194,6 +1386,7 @@ startReplay bytes model =
             , notice = Nothing
             , pendingArm = False
             , pendingWarnings = []
+            , connectDialog = Nothing
           }
         , Ports.toJs (Ports.encodeSetDocumentTitle (tabTitle model.title))
         )
