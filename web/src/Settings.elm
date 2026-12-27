@@ -2,7 +2,7 @@ module Settings exposing (default, encode, decode, validScale)
 
 import Json.Decode as Decode
 import Json.Encode as Encode
-import Types exposing (Orientation(..), PrintPosition(..), Settings)
+import Types exposing (ConnectionSource(..), Orientation(..), PrintPosition(..), Settings)
 
 
 default : Settings
@@ -16,6 +16,8 @@ default =
     , notifyFinish = True
     , printPosition = Center
     , autoConnect = True
+    , connectionSource = Nothing
+    , serverAddress = ""
     }
 
 
@@ -36,6 +38,8 @@ encode s =
         , ( "notifyFinish", Encode.bool s.notifyFinish )
         , ( "printPosition", Encode.string <| printPositionToString s.printPosition )
         , ( "autoConnect", Encode.bool s.autoConnect )
+        , ( "connectionSource", connectionSourceToString s.connectionSource )
+        , ( "serverAddress", Encode.string s.serverAddress )
         ]
 
 
@@ -62,33 +66,96 @@ printPositionToString p =
             "right"
 
 
+connectionSourceToString : Maybe ConnectionSource -> Encode.Value
+connectionSourceToString source =
+    case source of
+        Nothing ->
+            Encode.null
+
+        Just Usb ->
+            Encode.string "usb"
+
+        Just Server ->
+            Encode.string "server"
+
+
 decode : Decode.Decoder Settings
 decode =
     Decode.map2
         (\version rest -> { rest | version = version })
         (fieldOr "version" Decode.int default.version)
-        (Decode.map8
-            (\orientation scale autoScroll showTicks showRateLines notifyFinish printPosition autoConnect ->
-                { version = default.version
-                , orientation = orientation
-                , scale = scale
-                , autoScroll = autoScroll
-                , showTicks = showTicks
-                , showRateLines = showRateLines
-                , notifyFinish = notifyFinish
-                , printPosition = printPosition
-                , autoConnect = autoConnect
-                }
-            )
-            (fieldOr "orientation" orientationDecoder default.orientation)
-            (fieldOr "scale" Decode.float default.scale |> Decode.map validateScale)
-            (fieldOr "autoScroll" Decode.bool default.autoScroll)
-            (fieldOr "showTicks" Decode.bool default.showTicks)
-            (fieldOr "showRateLines" Decode.bool default.showRateLines)
-            (fieldOr "notifyFinish" Decode.bool default.notifyFinish)
-            (fieldOr "printPosition" printPositionDecoder default.printPosition)
-            (fieldOr "autoConnect" Decode.bool default.autoConnect)
+        settingsBodyDecoder
+
+
+settingsBodyDecoder : Decode.Decoder Settings
+settingsBodyDecoder =
+    Decode.map2
+        (\( base, connectionSource ) serverAddress ->
+            { base
+                | connectionSource = connectionSource
+                , serverAddress = serverAddress
+            }
         )
+        (Decode.map2
+            (\base connectionSource -> ( base, connectionSource ))
+            baseSettingsDecoder
+            connectionSourceDecoder
+        )
+        serverAddressDecoder
+
+
+baseSettingsDecoder : Decode.Decoder Settings
+baseSettingsDecoder =
+    Decode.map8
+        (\orientation scale autoScroll showTicks showRateLines notifyFinish printPosition autoConnect ->
+            { version = default.version
+            , orientation = orientation
+            , scale = scale
+            , autoScroll = autoScroll
+            , showTicks = showTicks
+            , showRateLines = showRateLines
+            , notifyFinish = notifyFinish
+            , printPosition = printPosition
+            , autoConnect = autoConnect
+            , connectionSource = default.connectionSource
+            , serverAddress = default.serverAddress
+            }
+        )
+        (fieldOr "orientation" orientationDecoder default.orientation)
+        (fieldOr "scale" Decode.float default.scale |> Decode.map validateScale)
+        (fieldOr "autoScroll" Decode.bool default.autoScroll)
+        (fieldOr "showTicks" Decode.bool default.showTicks)
+        (fieldOr "showRateLines" Decode.bool default.showRateLines)
+        (fieldOr "notifyFinish" Decode.bool default.notifyFinish)
+        (fieldOr "printPosition" printPositionDecoder default.printPosition)
+        (fieldOr "autoConnect" Decode.bool default.autoConnect)
+
+
+connectionSourceDecoder : Decode.Decoder (Maybe ConnectionSource)
+connectionSourceDecoder =
+    fieldOr "connectionSource" (Decode.nullable connectionSourceValueDecoder) Nothing
+
+
+connectionSourceValueDecoder : Decode.Decoder ConnectionSource
+connectionSourceValueDecoder =
+    Decode.string
+        |> Decode.andThen
+            (\s ->
+                case s of
+                    "usb" ->
+                        Decode.succeed Usb
+
+                    "server" ->
+                        Decode.succeed Server
+
+                    _ ->
+                        Decode.fail ("unknown connectionSource: " ++ s)
+            )
+
+
+serverAddressDecoder : Decode.Decoder String
+serverAddressDecoder =
+    fieldOr "serverAddress" Decode.string default.serverAddress
 
 
 fieldOr : String -> Decode.Decoder a -> a -> Decode.Decoder a

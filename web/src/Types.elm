@@ -1,5 +1,6 @@
 module Types exposing
     ( Connection(..)
+    , ConnectionSource(..)
     , Phase(..)
     , EndReason(..)
     , Warning
@@ -22,6 +23,11 @@ type Connection
     | Connecting
     | Connected
     | Disconnecting
+
+
+type ConnectionSource
+    = Usb
+    | Server
 
 
 type Phase
@@ -101,4 +107,6 @@ type alias Settings =
     , notifyFinish : Bool
     , printPosition : PrintPosition
     , autoConnect : Bool
+    , connectionSource : Maybe ConnectionSource
+    , serverAddress : String
     }

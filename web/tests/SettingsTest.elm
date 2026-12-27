@@ -5,7 +5,7 @@ import Json.Decode as Decode
 import Json.Encode as Encode
 import Settings
 import Test exposing (Test)
-import Types exposing (Orientation(..), PrintPosition(..))
+import Types exposing (ConnectionSource(..), Orientation(..), PrintPosition(..))
 
 
 suite : Test
@@ -23,6 +23,8 @@ suite =
                     , notifyFinish = True
                     , printPosition = Center
                     , autoConnect = True
+                    , connectionSource = Nothing
+                    , serverAddress = ""
                     }
                     Settings.default
         , Test.test "デフォルトは有効な倍率" <|
@@ -87,4 +89,50 @@ suite =
                     )
                     [ LeftOrTop, Center, RightOrBottom ]
                     |> Expect.equal [ True, True, True ]
+        , Test.test "接続先とアドレスを往復できる" <|
+            \_ ->
+                let
+                    d =
+                        Settings.default
+
+                    check s =
+                        Decode.decodeValue Settings.decode (Settings.encode s)
+                            |> Expect.equal (Ok s)
+                in
+                Expect.all
+                    [ \_ -> check d
+                    , \_ -> check { d | connectionSource = Just Usb, serverAddress = "192.168.1.20:8080" }
+                    , \_ -> check { d | connectionSource = Just Server, serverAddress = "timegrapher.local" }
+                    , \_ -> check { d | connectionSource = Nothing, serverAddress = "" }
+                    ]
+                    ()
+        , Test.test "不正な接続先とアドレスは既定値になり、ほかの値を保つ" <|
+            \_ ->
+                let
+                    d =
+                        Settings.default
+                in
+                Decode.decodeValue
+                    Settings.decode
+                    (Encode.object
+                        [ ( "connectionSource", Encode.string "x" )
+                        , ( "serverAddress", Encode.int 5 )
+                        , ( "autoScroll", Encode.bool False )
+                        ]
+                    )
+                    |> Expect.equal (Ok { d | autoScroll = False })
+        , Test.test "接続先の null は未選択として読む" <|
+            \_ ->
+                let
+                    d =
+                        Settings.default
+                in
+                Decode.decodeValue
+                    Settings.decode
+                    (Encode.object
+                        [ ( "connectionSource", Encode.null )
+                        , ( "autoScroll", Encode.bool False )
+                        ]
+                    )
+                    |> Expect.equal (Ok { d | autoScroll = False })
         ]
