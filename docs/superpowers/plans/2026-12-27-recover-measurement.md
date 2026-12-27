@@ -147,7 +147,7 @@
 
 `web/tests-ts/fixtures/full375.bin`（375行、3,000打点、先頭にMARKあり）を使う。新しいE2Eは既存の偽サーバーで動かし、固定の待ち時間を入れない。
 
-- [ ] **Step 1: テストを書く**
+- [x] **Step 1: テストを書く**
 
 1. 全データを送って完了 → 再読み込み → ボタンが出る → 押す → 375行、3,000打点、測定条件が戻る。再生したグラフと行のパスが一致する
 2. 途中まで送る → 再読み込み → 押す → 残りを送る → 375行で正常終了
@@ -158,7 +158,7 @@
 7. ボタンはキーボード（TabとEnter）で押せる。文字のコントラスト比は4.5以上
 8. ボタンが出た後に `/refuse?on=1`、押す、`/reset`（拒否も解除される）→ `pi-recover-gone` の文言が出る
 
-- [ ] **Step 2: 全体を確認してコミットする** — `cd web && npm run build && npm run e2e`（既存も含め全件）。`test(web): cover recovering last measurement`
+- [x] **Step 2: 全体を確認してコミットする** — `cd web && npm run build && npm run e2e`（既存も含め全件）。`test(web): cover recovering last measurement`
 
 ### Task 5: 文書
 

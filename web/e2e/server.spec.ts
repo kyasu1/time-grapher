@@ -406,3 +406,238 @@ test('つながらないアドレスでは pi-unreachable と［接続先を変�
   await expect(page.locator('input[name="connect-source"][value="server"]')).toBeChecked();
   await expect(page.locator('#server-address')).toHaveValue('127.0.0.1:6553');
 });
+
+test('直前の測定を取り戻すと、完了した測定のグラフと測定条件が戻る', async ({ page, request }) => {
+  await openApp(page, PI_URL);
+  await page.getByRole('button', { name: '測定待機', exact: true }).click();
+  await waitForConnection(page, '接続済み');
+  await expect(page.locator('#phase-status')).toHaveText('WT-2000の赤ボタンを押してください');
+
+  await sendBytes(request, readFileSync(fixture('full375.bin')));
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+  await expect(page.locator('#phase-status')).toHaveText('測定が終わりました');
+  await expect(page.locator('#phase-detail')).toHaveText('No.12/26_13:00:00_+25C3  F=6.0');
+
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Time Grapher' })).toBeVisible();
+  await waitForConnection(page, '接続済み');
+  await expect(page.locator('#recover-measurement')).toBeVisible();
+  await expect(page.locator('#instructions')).toContainText('Piに直前の測定が残っています。');
+
+  await page.locator('#recover-measurement').click();
+  await expect(page.locator('#graph')).toBeVisible();
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+  await expect(page.locator('#phase-status')).toHaveText('測定が終わりました');
+  await expect(page.locator('#phase-detail')).toHaveText('No.12/26_13:00:00_+25C3  F=6.0');
+  const recovered = await graphSnapshot(page);
+  expect(recovered.rowCount).toBe(375);
+  expect(recovered.exportCount).toBe(375);
+
+  await page.getByRole('button', { name: '切断', exact: true }).click();
+  await waitForConnection(page, '未接続');
+  await page.getByRole('button', { name: 'リセット', exact: true }).click();
+  await expect(page.locator('#instructions')).toBeVisible();
+  await replayFile(page, fixture('full375.bin'));
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+  const replayed = await graphSnapshot(page);
+  expect(recovered.exportPaths).toEqual(replayed.exportPaths);
+});
+
+test('測定の途中で再読み込みして取り戻し、残りを受けて完了できる', async ({ page, request }) => {
+  const full = readFileSync(fixture('full375.bin'));
+  const split = 5 + 393 * 200;
+  await openApp(page, PI_URL);
+  await page.getByRole('button', { name: '測定待機', exact: true }).click();
+  await waitForConnection(page, '接続済み');
+  await expect(page.locator('#phase-status')).toHaveText('WT-2000の赤ボタンを押してください');
+
+  await sendBytes(request, full.subarray(0, split));
+  await expect(page.locator('#point-count')).toHaveText('1,600 / 3,000 打点');
+  await expect(page.locator('#phase-status')).toHaveText('測定しています');
+
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Time Grapher' })).toBeVisible();
+  await waitForConnection(page, '接続済み');
+  await expect(page.locator('#recover-measurement')).toBeVisible();
+
+  await page.locator('#recover-measurement').click();
+  await expect(page.locator('#graph')).toBeVisible();
+  await expect(page.locator('#point-count')).toHaveText('1,600 / 3,000 打点');
+  await expect(page.locator('#phase-status')).toHaveText('測定しています');
+  await expect(page.locator('#finish-notice')).toHaveCount(0);
+
+  await sendBytes(request, full.subarray(split));
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+  await expect(page.locator('#phase-status')).toHaveText('測定が終わりました');
+  const snapshot = await graphSnapshot(page);
+  expect(snapshot.rowCount).toBe(375);
+  expect(snapshot.exportCount).toBe(375);
+});
+
+test('待機せずに全データを送った後でも、取り戻すと表示される', async ({ page, request }) => {
+  await openApp(page, PI_URL);
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await waitForConnection(page, '接続済み');
+
+  await sendBytes(request, readFileSync(fixture('full375.bin')));
+  await expect(page.locator('#notice')).toContainText(
+    'データを受信しましたが、測定待機中ではありません',
+  );
+  await expect(page.locator('#recover-measurement')).toBeVisible();
+
+  await page.locator('#recover-measurement').click();
+  await expect(page.locator('#graph')).toBeVisible();
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+  await expect(page.locator('#phase-status')).toHaveText('測定が終わりました');
+});
+
+test('リセットの後も、もう一度取り戻せる', async ({ page, request }) => {
+  await openApp(page, PI_URL);
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await waitForConnection(page, '接続済み');
+  await sendBytes(request, readFileSync(fixture('full375.bin')));
+  await expect(page.locator('#notice')).toContainText(
+    'データを受信しましたが、測定待機中ではありません',
+  );
+  await expect(page.locator('#recover-measurement')).toBeVisible();
+  await page.locator('#recover-measurement').click();
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+
+  await page.getByRole('button', { name: 'リセット', exact: true }).click();
+  await expect(page.locator('#recover-measurement')).toBeVisible();
+  await page.locator('#recover-measurement').click();
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+
+  await page.getByRole('button', { name: 'リセット', exact: true }).click();
+  await expect(page.locator('#recover-measurement')).toBeVisible();
+  await page.locator('#recover-measurement').click();
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+});
+
+test('測定前とグラフの表示中は、取り戻すボタンが出ない', async ({ page, request }) => {
+  let clockCount = 0;
+  page.on('websocket', (ws) => {
+    ws.on('framereceived', (frame) => {
+      try {
+        const payload = typeof frame.payload === 'string' ? frame.payload : frame.payload.toString('utf8');
+        const msg = JSON.parse(payload) as { type?: string };
+        if (msg.type === 'clock') clockCount++;
+      } catch {
+        /* ignore */
+      }
+    });
+  });
+  await openApp(page, PI_URL);
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await waitForConnection(page, '接続済み');
+  await expect.poll(() => clockCount).toBeGreaterThanOrEqual(1);
+  await expect(page.locator('#recover-measurement')).toHaveCount(0);
+
+  const full = readFileSync(fixture('full375.bin'));
+  await page.getByRole('button', { name: '測定待機', exact: true }).click();
+  await expect(page.locator('#phase-status')).toHaveText('WT-2000の赤ボタンを押してください');
+  await sendBytes(request, full.subarray(0, 5 + 393 * 10));
+  await expect(page.locator('#graph')).toBeVisible();
+  await expect(page.locator('#phase-status')).toHaveText('測定しています');
+  await expect(page.locator('#recover-measurement')).toHaveCount(0);
+
+  await sendBytes(request, full.subarray(5 + 393 * 10));
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#phase-status')).toHaveText('測定が終わりました');
+  await expect(page.locator('#recover-measurement')).toHaveCount(0);
+});
+
+test('2回分の生データから取り戻したとき、保存した生データは最後の測定だけになる', async ({
+  page,
+  request,
+}) => {
+  const two = readFileSync(fixture('two_measurements.bin'));
+  await openApp(page, PI_URL);
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await waitForConnection(page, '接続済み');
+  await sendBytes(request, two);
+  await expect(page.locator('#notice')).toContainText(
+    'データを受信しましたが、測定待機中ではありません',
+  );
+  await expect(page.locator('#recover-measurement')).toBeVisible();
+
+  await page.locator('#recover-measurement').click();
+  await expect(page.locator('#graph')).toBeVisible();
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#phase-status')).toHaveText('途中で終了しました');
+  await expect(page.locator('#point-count')).toHaveText('40 / 3,000 打点');
+
+  await page.locator('#raw-data summary').click();
+  const downloadPromise = page.waitForEvent('download');
+  await page.locator('#raw-data').getByRole('button', { name: '保存', exact: true }).click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  expect(path).not.toBeNull();
+  expect(readFileSync(path!).equals(two.subarray(2008))).toBe(true);
+});
+
+test('取り戻すボタンはキーボードで押せて、文字のコントラスト比が4.5以上', async ({
+  page,
+  request,
+}) => {
+  await openApp(page, PI_URL);
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await waitForConnection(page, '接続済み');
+  await sendBytes(request, readFileSync(fixture('full375.bin')));
+  await expect(page.locator('#recover-measurement')).toBeVisible();
+
+  const colors = await page.locator('#recover-measurement').evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { color: style.color, background: style.backgroundColor };
+  });
+  expect(contrastRatio(colors.color, colors.background)).toBeGreaterThanOrEqual(4.5);
+
+  await page.evaluate(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) active.blur();
+  });
+  let reached = false;
+  for (let i = 0; i < 200; i++) {
+    await page.keyboard.press('Tab');
+    const id = await page.evaluate(() => document.activeElement?.id ?? '');
+    if (id === 'recover-measurement') {
+      reached = true;
+      break;
+    }
+  }
+  expect(reached).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#graph')).toBeVisible();
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+});
+
+test('取り戻す途中でサーバーのデータが消えていると pi-recover-gone を表示する', async ({
+  page,
+  request,
+}) => {
+  await openApp(page, PI_URL);
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await waitForConnection(page, '接続済み');
+  await sendBytes(request, readFileSync(fixture('full375.bin')));
+  await expect(page.locator('#recover-measurement')).toBeVisible();
+
+  await control(request, '/refuse?on=1');
+  await page.locator('#recover-measurement').click();
+  await reset(request);
+
+  await expect(page.locator('#errors')).toContainText(
+    '直前の測定は、サーバーに残っていませんでした。［接続］を押して、測定をやり直してください。',
+  );
+  await expect(page.locator('#errors')).not.toContainText(
+    '切断中のデータの一部を受け取れなかったため、続きから再開できませんでした。測定をやり直してください。',
+  );
+  await expect(page.locator('#reconnect')).toHaveCount(0);
+});
