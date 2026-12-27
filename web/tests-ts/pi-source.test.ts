@@ -543,4 +543,61 @@ describe('PiSource', () => {
     h.source.connect('timegrapher.local');
     expect(h.sockets).toHaveLength(1);
   });
+
+  it('onopen も onclose も来ないソケットでも、5秒で最初は pi-unreachable、再接続中は次の試行へ進む', () => {
+    const h = makeHarness();
+    h.source.connect('timegrapher.local');
+    const socket = h.sockets[0];
+    vi.advanceTimersByTime(4999);
+    expect(h.errors).toEqual([]);
+    expect(h.connections).toEqual([['connecting', null]]);
+    vi.advanceTimersByTime(1);
+    expect(h.errors).toEqual(['pi-unreachable']);
+    expect(h.connections).toEqual([
+      ['connecting', null],
+      ['disconnected', 'pi-unreachable'],
+    ]);
+    expect(socket.closedByClient).toBe(true);
+
+    const h2 = makeHarness();
+    const s1 = openInitial(h2);
+    s1.serverClose();
+    expect(h2.connections).toEqual([
+      ['connecting', null],
+      ['connected', null],
+      ['reconnecting', null],
+    ]);
+    vi.advanceTimersByTime(1000);
+    expect(h2.sockets).toHaveLength(2);
+    const s2 = h2.sockets[1];
+    vi.advanceTimersByTime(4999);
+    expect(h2.sockets).toHaveLength(2);
+    expect(s2.closedByClient).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(s2.closedByClient).toBe(true);
+    expect(h2.sockets).toHaveLength(2);
+    vi.advanceTimersByTime(1999);
+    expect(h2.sockets).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(h2.sockets).toHaveLength(3);
+    expect(h2.errors).toEqual([]);
+  });
+
+  it('checkNow を続けて呼んでも、古いソケットを閉じてから新しいソケットを作る', () => {
+    const h = makeHarness();
+    const s1 = openInitial(h);
+    s1.serverClose();
+    vi.advanceTimersByTime(1000);
+    expect(h.sockets).toHaveLength(2);
+    const s2 = h.sockets[1];
+    vi.setSystemTime(new Date(7000));
+    h.source.checkNow();
+    expect(s2.closedByClient).toBe(true);
+    expect(h.sockets).toHaveLength(3);
+    const s3 = h.sockets[2];
+    h.source.checkNow();
+    expect(s3.closedByClient).toBe(true);
+    expect(h.sockets).toHaveLength(4);
+    expect(h.sockets[3].closedByClient).toBe(false);
+  });
 });

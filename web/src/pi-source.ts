@@ -124,7 +124,6 @@ export class PiSource {
         this.handleAttemptFailure(generation, 'pi-unreachable');
         return;
       }
-      this.startHelloTimer(generation);
     };
     socket.onmessage = (event: MessageEvent) => {
       if (generation !== this.generation) return;
@@ -138,6 +137,7 @@ export class PiSource {
       if (generation !== this.generation) return;
       this.handleSocketLost(generation);
     };
+    this.startHelloTimer(generation);
   }
 
   private startHelloTimer(generation: number): void {
@@ -307,6 +307,7 @@ export class PiSource {
 
   private attemptReconnect(): void {
     if (this.state !== 'reconnecting') return;
+    this.dropSocket();
     this.openSocket();
   }
 
