@@ -4,6 +4,7 @@ port module Ports exposing
     , fromJs
     , encodeConnect
     , encodeDisconnect
+    , encodeRecover
     , encodeDecodeText
     , encodeSaveSettings
     , encodeExportPng
@@ -61,6 +62,11 @@ connectionSourceToString source =
 encodeDisconnect : Encode.Value
 encodeDisconnect =
     Encode.object [ ( "tag", Encode.string "disconnect" ) ]
+
+
+encodeRecover : Encode.Value
+encodeRecover =
+    Encode.object [ ( "tag", Encode.string "recover" ) ]
 
 
 encodeDecodeText : Int -> List Int -> Encode.Value
@@ -130,7 +136,7 @@ type FromJs
     = ConnectionState String (Maybe String)
     | Bytes (List Int)
     | TimedBytes Int (List Int)
-    | Clock Int
+    | Clock Int (Maybe Int)
     | SerialWarning String
     | TextDecoded Int String
     | CaptureSize Int Bool
@@ -167,7 +173,9 @@ decodeFromJs =
                             ]
 
                     "clock" ->
-                        Decode.map Clock (Decode.field "now" Decode.int)
+                        Decode.map2 Clock
+                            (Decode.field "now" Decode.int)
+                            decodeLastMeasurement
 
                     "serialWarning" ->
                         Decode.map SerialWarning (Decode.field "code" Decode.string)
@@ -194,3 +202,19 @@ decodeFromJs =
                     _ ->
                         Decode.fail ("unknown tag: " ++ tag)
             )
+
+
+decodeLastMeasurement : Decode.Decoder (Maybe Int)
+decodeLastMeasurement =
+    Decode.oneOf
+        [ Decode.field "lastMeasurement" Decode.int
+            |> Decode.map
+                (\n ->
+                    if n >= 0 then
+                        Just n
+
+                    else
+                        Nothing
+                )
+        , Decode.succeed Nothing
+        ]

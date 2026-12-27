@@ -690,6 +690,20 @@ button:disabled {
   box-shadow: 0 0 0 1px #888;
 }
 
+.steps .recover {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #dde3e8;
+}
+
+.steps .recover p {
+  margin: 0;
+}
+
 /* 読み取り */
 .under {
   display: grid;

@@ -9,6 +9,7 @@ module Main exposing
     , normalizeCondition
     , showNoBeats
     , tabTitle
+    , canRecover
     )
 
 import Array
@@ -49,6 +50,7 @@ type alias Model =
     , currentMeasurementId : Int
     , startTime : Maybe Time.Posix
     , lastDataTime : Maybe Time.Posix
+    , lastMeasurement : Maybe Int
     , now : Time.Posix
     , stale : Bool
     , dragState : DragState
@@ -130,6 +132,7 @@ initModel flags =
             , currentMeasurementId = 0
             , startTime = Nothing
             , lastDataTime = Nothing
+            , lastMeasurement = Nothing
             , now = Time.millisToPosix 0
             , stale = False
             , dragState = NotDragging
@@ -222,6 +225,7 @@ viewModel m =
     , elapsedSeconds = elapsedSeconds
     , previewLine = previewLine
     , warnings = mergeWarnings m.measurement.warnings m.pendingWarnings
+    , canRecover = canRecover m
     }
 
 
@@ -312,6 +316,9 @@ update msg model =
 
         ResetPressed ->
             resetModel model
+
+        RecoverPressed ->
+            recoverPressed model
 
         TitleChanged t ->
             let
@@ -775,6 +782,7 @@ beginConnection mode source model =
             { model
                 | connection = Connecting
                 , activeSource = Just source
+                , lastMeasurement = Nothing
                 , startTime =
                     if sameSource then
                         model.startTime
@@ -845,6 +853,33 @@ resetModel model =
     )
 
 
+canRecover : Model -> Bool
+canRecover model =
+    model.activeSource
+        == Just Server
+        && model.connection
+        == Connected
+        && model.lastMeasurement
+        /= Nothing
+        && Array.isEmpty model.measurement.rows
+        && model.measurement.phase
+        == Idle
+        && not model.playing
+
+
+recoverPressed : Model -> ( Model, Cmd Msg )
+recoverPressed model =
+    if canRecover model then
+        let
+            ( armedModel, titleCmd ) =
+                armModel model
+        in
+        ( armedModel, Cmd.batch [ titleCmd, Ports.toJs Ports.encodeRecover ] )
+
+    else
+        ( model, Cmd.none )
+
+
 openSaveDialog : Model -> ( Model, Cmd Msg )
 openSaveDialog model =
     if Array.isEmpty model.measurement.rows then
@@ -886,6 +921,7 @@ handleFromJs fromJs model =
                                 | connection = Disconnected
                                 , pendingArm = False
                                 , stale = False
+                                , lastMeasurement = Nothing
                             }
                     in
                     case base.measurement.phase of
@@ -903,16 +939,16 @@ handleFromJs fromJs model =
                             ( base, Cmd.none )
 
                 "reconnecting" ->
-                    ( { model | connection = Reconnecting, stale = False }, Cmd.none )
+                    ( { model | connection = Reconnecting, stale = False, lastMeasurement = Nothing }, Cmd.none )
 
                 "connecting" ->
-                    ( { model | connection = Connecting }, Cmd.none )
+                    ( { model | connection = Connecting, lastMeasurement = Nothing }, Cmd.none )
 
                 "disconnecting" ->
-                    ( { model | connection = Disconnecting }, Cmd.none )
+                    ( { model | connection = Disconnecting, lastMeasurement = Nothing }, Cmd.none )
 
                 _ ->
-                    ( model, Cmd.none )
+                    ( { model | lastMeasurement = Nothing }, Cmd.none )
 
         Bytes bytes ->
             let
@@ -939,8 +975,8 @@ handleFromJs fromJs model =
             in
             ( afterBeat, Cmd.batch (tickCmds :: feedCmds) )
 
-        Clock now ->
-            tickUpdate (Time.millisToPosix now) model
+        Clock now lastMeasurement ->
+            tickUpdate (Time.millisToPosix now) { model | lastMeasurement = lastMeasurement }
 
         SerialWarning code ->
             let

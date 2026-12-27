@@ -41,6 +41,7 @@ type alias ViewModel =
     , elapsedSeconds : Maybe Int
     , previewLine : Maybe RateLine
     , warnings : List Warning
+    , canRecover : Bool
     }
 
 
@@ -1148,8 +1149,8 @@ paperView model rows =
     else
         Html.div [ Attr.id "instructions", Attr.class "paper" ]
             [ Html.div [ Attr.class "steps" ]
-                [ Html.h3 [] [ Html.text "測定の手順" ]
-                , Html.ol []
+                ([ Html.h3 [] [ Html.text "測定の手順" ]
+                 , Html.ol []
                     [ Html.li [] [ Html.span [] [ Html.text "時計をWT-2000にセットします。" ] ]
                     , Html.li [] [ Html.span [] [ Html.text "［測定待機］を押します。初めてのときは、接続先を選びます。" ] ]
                     , Html.li []
@@ -1160,7 +1161,24 @@ paperView model rows =
                             ]
                         ]
                     ]
-                ]
+                 ]
+                    ++ (if model.canRecover then
+                            [ Html.div [ Attr.class "recover" ]
+                                [ Html.p [] [ Html.text "Piに直前の測定が残っています。" ]
+                                , Html.button
+                                    [ Attr.id "recover-measurement"
+                                    , Attr.type_ "button"
+                                    , Attr.class "plain"
+                                    , Events.onClick RecoverPressed
+                                    ]
+                                    [ Html.text "直前の測定を取り戻す" ]
+                                ]
+                            ]
+
+                        else
+                            []
+                       )
+                )
             ]
 
 

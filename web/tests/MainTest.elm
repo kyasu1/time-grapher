@@ -3,6 +3,8 @@ module MainTest exposing (suite)
 import Array
 import Bytes.Encode as BytesEncode
 import Expect
+import Json.Decode as Decode
+import Json.Encode as Encode
 import Main exposing (Model)
 import Msg exposing (DragState(..), Msg(..))
 import Ports exposing (FromJs(..))
@@ -121,6 +123,13 @@ measuring model =
         |> connected
         |> armed
         |> step (FromJs (Bytes rowBytes))
+
+
+serverConnected : Model
+serverConnected =
+    serverStartModel
+        |> step ConnectPressed
+        |> connected
 
 
 serverMeasuring : Model
@@ -599,10 +608,10 @@ suite =
             \_ ->
                 let
                     at10999 =
-                        step (FromJs (Clock 10999)) serverMeasuring
+                        step (FromJs (Clock 10999 Nothing)) serverMeasuring
 
                     at11000 =
-                        step (FromJs (Clock 11000)) at10999
+                        step (FromJs (Clock 11000 Nothing)) at10999
 
                     reconnecting =
                         step (FromJs (ConnectionState "reconnecting" Nothing)) at11000
@@ -848,4 +857,181 @@ suite =
                         step (FromJs (ConnectionState "connected" Nothing)) withErrors
                 in
                 Expect.equal [ "serial-error" ] connectedModel.errors
+        , Test.test "サーバー接続・Connected・Idle・行なし・再生なしで lastMeasurement があれば取り戻せる" <|
+            \_ ->
+                let
+                    base =
+                        serverConnected
+                            |> step (FromJs (Clock 1000 (Just 0)))
+                in
+                Expect.equal ( True, Just 0 )
+                    ( Main.canRecover base, base.lastMeasurement )
+        , Test.test "取り戻せない条件を1つずつ欠くと canRecover が False" <|
+            \_ ->
+                let
+                    base =
+                        serverConnected
+                            |> step (FromJs (Clock 1000 (Just 0)))
+
+                    usb =
+                        { base | activeSource = Just Usb }
+
+                    reconnecting =
+                        step (FromJs (ConnectionState "reconnecting" Nothing)) base
+
+                    noLast =
+                        step (FromJs (Clock 1000 Nothing)) base
+
+                    armedModel =
+                        step WaitPressed base
+
+                    measuringModel =
+                        base
+                            |> step WaitPressed
+                            |> step (FromJs (TimedBytes 1000 rowBytes))
+
+                    ended =
+                        measuringModel
+                            |> step (FromJs (TimedBytes 2000 endBytes))
+
+                    withRow =
+                        let
+                            measurement =
+                                base.measurement
+                        in
+                        { base
+                            | measurement =
+                                { measurement
+                                    | rows =
+                                        Array.push { index = 0, path = "", separator = False } measurement.rows
+                                }
+                        }
+
+                    playing =
+                        { base | playing = True }
+                in
+                Expect.equal
+                    [ False, False, False, False, False, False, False, False ]
+                    (List.map Main.canRecover
+                        [ usb, reconnecting, noLast, armedModel, measuringModel, ended, withRow, playing ]
+                    )
+        , Test.test "connected 以外の接続状態と新しい接続の開始で lastMeasurement が Nothing になる" <|
+            \_ ->
+                let
+                    base =
+                        serverConnected
+                            |> step (FromJs (Clock 1000 (Just 0)))
+
+                    afterStates =
+                        List.map
+                            (\s -> step (FromJs (ConnectionState s Nothing)) base)
+                            [ "disconnected", "reconnecting", "connecting", "disconnecting" ]
+
+                    afterConnect =
+                        step ConnectPressed { base | connection = Disconnected }
+                in
+                Expect.equal
+                    ( [ Nothing, Nothing, Nothing, Nothing ], Nothing, Connecting )
+                    ( List.map .lastMeasurement afterStates, afterConnect.lastMeasurement, afterConnect.connection )
+        , Test.test "リセットでは lastMeasurement を消さない" <|
+            \_ ->
+                let
+                    base =
+                        serverConnected
+                            |> step (FromJs (Clock 1000 (Just 0)))
+
+                    afterReset =
+                        step ResetPressed base
+                in
+                Expect.equal ( Just 0, Idle )
+                    ( afterReset.lastMeasurement, afterReset.measurement.phase )
+        , Test.test "RecoverPressed は条件を満たすと Armed にして時刻を消し、条件を欠くと何も変えない" <|
+            \_ ->
+                let
+                    base =
+                        serverConnected
+                            |> step (FromJs (Clock 1000 (Just 0)))
+
+                    ( recovered, _ ) =
+                        Main.update RecoverPressed base
+
+                    afterReconnect =
+                        recovered
+                            |> step (FromJs (ConnectionState "reconnecting" Nothing))
+                            |> step (FromJs (ConnectionState "connected" Nothing))
+
+                    unchangedModel =
+                        { base | activeSource = Just Usb }
+
+                    ( unchangedResult, unchangedCmd ) =
+                        Main.update RecoverPressed unchangedModel
+                in
+                Expect.equal
+                    ( ( Armed, Nothing, Nothing ), ( Armed, unchangedModel, Cmd.none ) )
+                    ( ( recovered.measurement.phase, recovered.startTime, recovered.lastDataTime )
+                    , ( afterReconnect.measurement.phase, unchangedResult, unchangedCmd )
+                    )
+        , Test.test "recover の符号化が {\"tag\":\"recover\"}" <|
+            \_ ->
+                Expect.equal "{\"tag\":\"recover\"}" (Encode.encode 0 Ports.encodeRecover)
+        , Test.test "取り戻した測定を現在より1時間前の at の TimedBytes で行ごとに受け取ると、時間切れにならず正常終了して全行がそろう" <|
+            \_ ->
+                let
+                    base =
+                        serverConnected
+                            |> step (FromJs (Clock 3600000 (Just 0)))
+
+                    recovered =
+                        base
+                            |> step RecoverPressed
+                            |> step (FromJs (ConnectionState "reconnecting" Nothing))
+                            |> step (FromJs (ConnectionState "connected" Nothing))
+                            |> step (FromJs (Clock 3600000 Nothing))
+
+                    feedRows =
+                        List.foldl
+                            (\i m -> step (FromJs (TimedBytes (i * 1000) rowBytes)) m)
+                            recovered
+                            (List.range 0 374)
+
+                    ended =
+                        step (FromJs (TimedBytes (375 * 1000) endBytes)) feedRows
+                in
+                Expect.equal ( 375, Ended Completed )
+                    ( Array.length ended.measurement.rows, ended.measurement.phase )
+        , Test.test "clock の lastMeasurement はない・null・不正なら Nothing で、clock 自体は有効" <|
+            \_ ->
+                let
+                    decode text =
+                        Decode.decodeString Ports.decodeFromJs text
+                in
+                Expect.equal
+                    [ Ok (Clock 1000 (Just 0))
+                    , Ok (Clock 1000 (Just 436))
+                    , Ok (Clock 1000 Nothing)
+                    , Ok (Clock 1000 Nothing)
+                    , Ok (Clock 1000 Nothing)
+                    , Ok (Clock 1000 Nothing)
+                    , Ok (Clock 1000 Nothing)
+                    ]
+                    [ decode "{\"tag\":\"clock\",\"now\":1000,\"lastMeasurement\":0}"
+                    , decode "{\"tag\":\"clock\",\"now\":1000,\"lastMeasurement\":436}"
+                    , decode "{\"tag\":\"clock\",\"now\":1000,\"lastMeasurement\":null}"
+                    , decode "{\"tag\":\"clock\",\"now\":1000}"
+                    , decode "{\"tag\":\"clock\",\"now\":1000,\"lastMeasurement\":-1}"
+                    , decode "{\"tag\":\"clock\",\"now\":1000,\"lastMeasurement\":1.5}"
+                    , decode "{\"tag\":\"clock\",\"now\":1000,\"lastMeasurement\":\"1\"}"
+                    ]
+        , Test.test "pi-recover-gone は connected で消える" <|
+            \_ ->
+                let
+                    errored =
+                        serverConnected
+                            |> step (FromJs (ErrorCode "pi-recover-gone"))
+
+                    reconnected =
+                        step (FromJs (ConnectionState "connected" Nothing)) errored
+                in
+                Expect.equal ( [ "pi-recover-gone" ], [] )
+                    ( errored.errors, reconnected.errors )
         ]

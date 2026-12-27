@@ -118,7 +118,7 @@
 - `Model.lastMeasurement : Maybe Int`、`Main.canRecover : Model -> Bool`、`ViewModel.canRecover : Bool`
 - 画面のid: ボタン `recover-measurement`
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
 - サーバー接続、`Connected`、`Idle`、行なし、再生なしで `Clock 1000 (Just 0)` → `canRecover` が `True`（位置0でも出る）
 - 条件を1つずつ欠く: USB、`Reconnecting`、`Clock 1000 Nothing`、`Armed`、`Measuring`、`Ended`、行あり、`playing` → `False`
@@ -129,8 +129,8 @@
 - 取り戻した測定を、現在より1時間前の `at` を持つ `TimedBytes` で行ごとに受け取る → 時間切れにならず `Ended`（正常終了）、全行がそろう
 - `pi-recover-gone` は `connected` で消える
 
-- [ ] **Step 2: 失敗を確認する** — `cd web && npm run test:elm`
-- [ ] **Step 3: 実装する**
+- [x] **Step 2: 失敗を確認する** — `cd web && npm run test:elm`
+- [x] **Step 3: 実装する**
 
 `RecoverPressed` は `canRecover` を確かめてから `armModel` を呼び、`encodeRecover` を `Cmd.batch` で加える。表示は `#instructions` の「測定の手順」の下に、次の文言で出す。ボタンは既存の副次的な見た目（`plain`）を使う。
 
@@ -138,7 +138,7 @@
 - ボタン: `直前の測定を取り戻す`
 - `pi-recover-gone`: `直前の測定は、サーバーに残っていませんでした。［接続］を押して、測定をやり直してください。`（行内のボタンは付けない）
 
-- [ ] **Step 4: 確認してコミットする** — `cd web && npm test && npm run check && npm run build`。`feat(web): add recover last measurement button`
+- [x] **Step 4: 確認してコミットする** — `cd web && npm test && npm run check && npm run build`。`feat(web): add recover last measurement button`
 
 ### Task 4: E2E
 

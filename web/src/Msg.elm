@@ -20,6 +20,7 @@ type Msg
     | ConnectDialogCancelled
     | WaitPressed
     | ResetPressed
+    | RecoverPressed
     | TitleChanged String
     | SetOrientation Orientation
     | SetScale Float
