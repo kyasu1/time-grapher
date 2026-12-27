@@ -387,21 +387,45 @@ a {
 
 .table.compact {
   font-size: 10.5pt;
-  line-height: 1.25;
+  line-height: 1.2;
 }
 
 .table.compact th,
 .table.compact td {
-  padding: 0.35mm 1.4mm;
+  padding: 0.2mm 0.7mm;
+}
+
+.errors-table {
+  table-layout: fixed;
+}
+
+.errors-table th:first-child,
+.errors-table td:first-child {
+  width: 98mm;
+}
+
+.errors-table th:nth-child(2),
+.errors-table td:nth-child(2) {
+  width: 35mm;
+}
+
+.errors-table th:nth-child(3),
+.errors-table td:nth-child(3) {
+  width: 41mm;
 }
 
 .page:last-child h3 {
   margin-top: 2mm;
 }
 
+.conn-table {
+  table-layout: fixed;
+  line-height: 1.2;
+}
+
 .conn-table img {
   display: block;
-  height: 5.8mm;
+  height: 5.4mm;
   width: auto;
 }
 
@@ -409,13 +433,24 @@ a {
   height: 6.5mm;
 }
 
+.conn-table th:first-child,
 .conn-table td:first-child {
-  width: 43mm;
+  width: 52mm;
+}
+
+.conn-table th:nth-child(2),
+.conn-table td:nth-child(2) {
+  width: 77.6mm;
+}
+
+.conn-table th:nth-child(3),
+.conn-table td:nth-child(3) {
+  width: 44.4mm;
 }
 
 .conn-table th,
 .conn-table td {
-  padding: 0.9mm 1.6mm;
+  padding: 0.7mm 0.6mm;
 }
 
 .run-state {

@@ -40,7 +40,7 @@
 
 - WT-2000の遠隔操作（機器は出力専用）
 - タイムグラフ以外の測定値の表示
-- 測定履歴、自動保存（**[決定]** 測定の失敗もあるため、残す結果は利用者が選ぶ）、クラウド保存、ログイン、サーバー処理
+- 測定履歴、自動保存（**[決定]** 測定の失敗もあるため、残す結果は利用者が選ぶ）、クラウド保存、ログイン、サーバー処理（Piで受信を中継するサーバーは除く。詳細は [Raspberry Pi 中継サーバー設計書](2026-12-27-pi-relay-design.md)）
 - 音声の録音と解析
 - 点の並びからの日差の自動推定
 - 複数の測定結果を1枚に並べる印刷（1件を用紙の3つの位置のどれかに刷る）
@@ -49,13 +49,13 @@
 ### 避けること
 
 - 欠けたデータを黙って正常な測定結果に見せること
-- 測定データを端末の外へ送ること（解析サービス、外部フォント、CDNを含む）
+- 測定データを端末の外へ送ること（解析サービス、外部フォント、CDNを含む）。USB接続では引き続き守る。サーバー接続では、同じLANの中だけで送る（[Raspberry Pi 中継サーバー設計書](2026-12-27-pi-relay-design.md)）
 
 ## 2. 制約と技術構成
 
 - **[決定]** Webベース。フロントエンドはElmとTailwind CSS。必要な箇所はPortsでJavaScriptを使ってよい。
 - **[決定]** 接続はUSB-シリアル変換ケーブル経由。
-- 静的ファイルだけで動く。バックエンドはない。
+- USB接続では静的ファイルだけで動く。バックエンドはない。サーバー接続では、Piの中継サーバー（Node.js）が受信と配信を担う（[Raspberry Pi 中継サーバー設計書](2026-12-27-pi-relay-design.md)）。
 - Web Serial APIはセキュアコンテキスト（HTTPSまたは`localhost`）が必要。
 - 主対象はデスクトップ版 Chrome / Edge。Firefoxは、Mozillaの発表によれば151以降で対応しているが、動作確認は任意とする。判定はブラウザ名ではなく `"serial" in navigator` で行う。
 
@@ -313,7 +313,7 @@ Elm → JS:
 
 | tag | 追加項目 | 動作 |
 |---|---|---|
-| `connect` | `mode: "request" \| "granted"` | ポートを選ばせる / 許可済みポートを使う |
+| `connect` | `mode: "request" \| "granted"`, `source: "usb" \| "server"`, `address: String \| null` | ポートを選ばせる / 許可済みポートを使う。`source` が `"server"` なら Pi の中継サーバーへつなぐ（[Raspberry Pi 中継サーバー設計書](2026-12-27-pi-relay-design.md)） |
 | `disconnect` | | 閉じる |
 | `decodeText` | `measurementId: Int, bytes: [Int]` | Shift_JISとしてデコード |
 | `saveSettings` | `settings` | `localStorage`へ保存 |
@@ -327,8 +327,9 @@ JS → Elm:
 
 | tag | 追加項目 |
 |---|---|
-| `connection` | `state: "disconnected" \| "connecting" \| "connected" \| "disconnecting"`, `reason: String \| null` |
-| `bytes` | `bytes: [Int]` |
+| `connection` | `state: "disconnected" \| "connecting" \| "connected" \| "disconnecting" \| "reconnecting"`, `reason: String \| null` |
+| `bytes` | `bytes: [Int]`, `at: Int`（サーバー接続のみ。任意） |
+| `clock` | `now: Int`（サーバー接続のみ） |
 | `serialWarning` | `code: String` |
 | `textDecoded` | `measurementId: Int, text: String` |
 | `captureSize` | `bytes: Int, full: Bool` |
@@ -336,7 +337,7 @@ JS → Elm:
 | `error` | `code: String` |
 | `shortcut` | `action: "save" \| "copy" \| "print"` |
 
-- 起動時のflagsは `{ serialSupported: Bool, grantedPortCount: Int, settings: Value | null }`。
+- 起動時のflagsは `{ serialSupported: Bool, grantedPortCount: Int, settings: Value | null, serverSupported: Bool, servedFrom: String | null, copySupported: Bool }`。サーバー接続の追加項目は [Raspberry Pi 中継サーバー設計書](2026-12-27-pi-relay-design.md) を参照。
 - `measurementId` は測定開始ごとに増やす。古い測定への `textDecoded` は捨てる。
 - 不明なtagやデコード失敗でアプリを止めない。開発時はコンソールに出す。
 - 日本語の文言はElm側で `code` から作る。
@@ -551,11 +552,13 @@ JS → Elm:
   "showRateLines": true,
   "notifyFinish": true,
   "printPosition": "center",
-  "autoConnect": true
+  "autoConnect": true,
+  "connectionSource": null,
+  "serverAddress": ""
 }
 ```
 
-上記が初期値。項目が欠けている、または不正なら、その項目だけ初期値にする。`localStorage` が使えなくても動作を続ける。タイトル、測定結果、測定線は保存しない。旧版の `app.conf` は取り込まない。
+上記が初期値。項目が欠けている、または不正なら、その項目だけ初期値にする。`connectionSource` は `"usb" | "server" | null`、`serverAddress` はホスト名[:ポート]。サーバー接続の設定と動作は [Raspberry Pi 中継サーバー設計書](2026-12-27-pi-relay-design.md) を参照。`localStorage` が使えなくても動作を続ける。タイトル、測定結果、測定線は保存しない。旧版の `app.conf` は取り込まない。
 
 ## 9. 出力
 

@@ -217,6 +217,9 @@ async function newPage(browser, baseUrl, options = {}) {
     height = 1000,
     serial = true,
     clock = true,
+    settings = { connectionSource: 'usb' },
+    https = false,
+    url = null,
   } = options;
   const context = await browser.newContext({
     viewport: { width, height },
@@ -226,6 +229,24 @@ async function newPage(browser, baseUrl, options = {}) {
     reducedMotion: 'reduce',
   });
   const page = await context.newPage();
+  if (https) {
+    await page.route('https://app.test/**', async (route) => {
+      const target = new URL(route.request().url());
+      const response = await route.fetch({
+        url: new URL(`${target.pathname}${target.search}`, baseUrl).href,
+      });
+      await route.fulfill({ response });
+    });
+  }
+  if (settings !== null) {
+    await page.addInitScript((value) => {
+      try {
+        localStorage.setItem('time-grapher.settings', JSON.stringify(value));
+      } catch {
+        /* ignore */
+      }
+    }, settings);
+  }
   if (clock) {
     await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
   }
@@ -234,7 +255,7 @@ async function newPage(browser, baseUrl, options = {}) {
   } else {
     await disableSerial(page);
   }
-  await page.goto(baseUrl);
+  await page.goto(url ?? baseUrl);
   await page.waitForSelector('h1');
   if (clock) {
     // 読み込み中は時計を進め、そのあと固定して画像を毎回同じにする。
@@ -252,7 +273,7 @@ async function settle(page) {
 async function connect(page) {
   await page.getByRole('button', { name: '接続', exact: true }).click();
   await settle(page);
-  await waitText(page, '#connection .conn-state', '接続済み');
+  await waitText(page, '#connection .conn-label', '接続済み');
 }
 
 async function arm(page) {
@@ -394,51 +415,101 @@ async function screenshotRunBand(page, filename) {
 
 async function captureConnectionStates(browser, baseUrl) {
   const { context, page } = await newPage(browser, baseUrl, { width: 1440 });
-  await screenshotElement(page, '#connection', 'connection-off.png');
+  await screenshotElement(page, '#connection .conn-state', 'connection-off.png');
 
   await fakeSerial(page, 'setHoldRequest', true);
   await page.getByRole('button', { name: '接続', exact: true }).click();
   await settle(page);
-  await waitText(page, '#connection .conn-state', '接続しています…');
-  await screenshotElement(page, '#connection', 'connection-connecting.png');
+  await waitText(page, '#connection .conn-label', '接続しています…');
+  await screenshotElement(page, '#connection .conn-state', 'connection-connecting.png');
 
   await fakeSerial(page, 'resolveRequest');
   await fakeSerial(page, 'setHoldRequest', false);
   await settle(page);
-  await waitText(page, '#connection .conn-state', '接続済み');
-  await screenshotElement(page, '#connection', 'connection-connected.png');
+  await waitText(page, '#connection .conn-label', '接続済み');
+  await screenshotElement(page, '#connection .conn-state', 'connection-connected.png');
 
   await fakeSerial(page, 'setHoldClose', true);
   await page.getByRole('button', { name: '切断', exact: true }).click();
   await settle(page);
-  await waitText(page, '#connection .conn-state', '切断しています…');
-  await screenshotElement(page, '#connection', 'connection-disconnecting.png');
+  await waitText(page, '#connection .conn-label', '切断しています…');
+  await screenshotElement(page, '#connection .conn-state', 'connection-disconnecting.png');
 
   await fakeSerial(page, 'resolveClose');
   await fakeSerial(page, 'setHoldClose', false);
   await settle(page);
-  await waitText(page, '#connection .conn-state', '未接続');
+  await waitText(page, '#connection .conn-label', '未接続');
 
   await page.getByRole('button', { name: '接続', exact: true }).click();
   await settle(page);
-  await waitText(page, '#connection .conn-state', '接続済み');
+  await waitText(page, '#connection .conn-label', '接続済み');
   await fakeSerial(page, 'losePort');
   await settle(page);
-  await waitText(page, '#connection .conn-state', '接続が切れました');
-  await screenshotElement(page, '#connection', 'connection-lost.png');
+  await waitText(page, '#connection .conn-label', '接続が切れました');
+  await screenshotElement(page, '#connection .conn-state', 'connection-lost.png');
   await context.close();
 
-  const unsupported = await newPage(browser, baseUrl, { width: 1440, serial: false });
-  await screenshotElement(unsupported.page, '#connection', 'connection-unsupported.png');
+  const unsupported = await newPage(browser, baseUrl, {
+    width: 1440,
+    serial: false,
+    https: true,
+    settings: null,
+    url: 'https://app.test/',
+  });
+  await screenshotElement(unsupported.page, '#connection .conn-state', 'connection-unsupported.png');
   await unsupported.context.close();
 
   const reconnect = await newPage(browser, baseUrl, { width: 900 });
   await connect(reconnect.page);
   await fakeSerial(reconnect.page, 'losePort');
   await settle(reconnect.page);
-  await waitText(reconnect.page, '#connection .conn-state', '接続が切れました');
+  await waitText(reconnect.page, '#connection .conn-label', '接続が切れました');
   await screenshotElement(reconnect.page, '#errors', 'reconnect-note.png');
   await reconnect.context.close();
+}
+
+async function captureServerConnection(browser, baseUrl) {
+  const { context, page } = await newPage(browser, baseUrl, {
+    width: 1440,
+    settings: null,
+  });
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await settle(page);
+  await waitText(page, '#connect-dialog-title', '接続先を選んでください');
+  await page.locator('input[name="connect-source"][value="server"]').check();
+  await settle(page);
+  await page.locator('#server-address').fill('timegrapher.local');
+  await settle(page);
+  await screenshotElement(page, '.connect-dialog-body', 'connect-dialog.png');
+
+  await page.routeWebSocket('ws://timegrapher.local/ws', (ws) => {
+    ws.onMessage((message) => {
+      let parsed;
+      try {
+        parsed = JSON.parse(String(message));
+      } catch {
+        return;
+      }
+      if (parsed?.type === 'open') {
+        ws.send(
+          JSON.stringify({
+            type: 'hello',
+            protocol: 1,
+            resume: 'new',
+            session: 'manual',
+            offset: 0,
+            device: 'ready',
+            now: 0,
+          }),
+        );
+      }
+    });
+  });
+  await page.locator('#connect-confirm').click();
+  await settle(page);
+  await waitText(page, '#connection .conn-label', '接続済み');
+  await screenshotElement(page, '#connection .conn-state', 'connection-server.png');
+  await context.close();
 }
 
 async function captureRunBands(browser, baseUrl, completedStream) {
@@ -625,6 +696,7 @@ async function main() {
   const browser = await chromium.launch();
   try {
     await captureConnectionStates(browser, baseUrl);
+    await captureServerConnection(browser, baseUrl);
     await captureRunBands(browser, baseUrl, completedStream);
     await captureCompletedScreens(browser, baseUrl, completedStream);
 
