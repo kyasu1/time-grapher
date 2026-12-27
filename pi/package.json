@@ -1,0 +1,22 @@
+{
+  "name": "time-grapher-pi",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "vitest run",
+    "check": "tsc --noEmit",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node20 --format=cjs --external:serialport --outfile=dist/server.cjs",
+    "fake": "esbuild tests/fake-server.ts --bundle --platform=node --target=node20 --format=cjs --external:serialport --outfile=dist-test/fake-server.cjs && WEB_ROOT=../web/dist node dist-test/fake-server.cjs"
+  },
+  "dependencies": {
+    "serialport": "13.0.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "@types/ws": "^8.18.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0",
+    "vitest": "^2.1.0"
+  }
+}
