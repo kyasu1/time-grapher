@@ -395,23 +395,31 @@ a {
   padding: 0.2mm 0.7mm;
 }
 
-.errors-table {
+.table.errors-table {
   table-layout: fixed;
+  font-size: 9.5pt;
+  line-height: 1.1;
+  margin-bottom: 2mm;
 }
 
 .errors-table th:first-child,
 .errors-table td:first-child {
-  width: 98mm;
+  width: 96mm;
 }
 
 .errors-table th:nth-child(2),
 .errors-table td:nth-child(2) {
-  width: 35mm;
+  width: 36mm;
 }
 
 .errors-table th:nth-child(3),
 .errors-table td:nth-child(3) {
-  width: 41mm;
+  width: 42mm;
+}
+
+.errors-table th,
+.errors-table td {
+  padding: 0.15mm 0.5mm;
 }
 
 .page:last-child h3 {

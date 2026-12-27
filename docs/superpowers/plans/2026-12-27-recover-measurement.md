@@ -165,13 +165,13 @@
 **Files:**
 - Modify: `docs/superpowers/specs/2026-12-27-pi-relay-design.md`（35、153、282行付近）、`docs/superpowers/specs/2026-12-26-time-grapher-web-design.md`（332行付近）、`pi/README.md`（123行）、`docs/manual/index.html`、必要なら `docs/manual/manual.css` と `web/scripts/make-manual.mjs`、生成物
 
-- [ ] **Step 1: 設計書6章のとおりに文書を直す**
+- [x] **Step 1: 設計書6章のとおりに文書を直す**
 
 取扱説明書の91行付近は、初回・更新後と、ふだん（`npm run preview` だけ）を分ける。97行付近は、［自動接続］が有効ならサーバーにも次回から自動でつながることを加える（USBの条件は今のまま）。戻せない場合は「Piの再起動・電源断」「ケーブルの抜き差し」「USB接続で測った測定」と書く。測定線とタイトルが戻らないことも書く。
 
-- [ ] **Step 2: `cd web && npm run manual` でPDFを作り直し、10ページのままであることと、全ページの見た目を画像で確かめる**（はみ出し、欠け、重なり、余分な空白がないこと）
-- [ ] **Step 3: 最終確認** — `pi` と `web` の両方で `npm test`、`npm run check`、`npm run build`、最後に `npm run e2e`。`git diff main -- web/src/serial.ts` が空であること
-- [ ] **Step 4: コミットする** — `docs: explain recovering the last measurement`
+- [x] **Step 2: `cd web && npm run manual` でPDFを作り直し、10ページのままであることと、全ページの見た目を画像で確かめる**（はみ出し、欠け、重なり、余分な空白がないこと）
+- [x] **Step 3: 最終確認** — `pi` と `web` の両方で `npm test`、`npm run check`、`npm run build`、最後に `npm run e2e`。`git diff main -- web/src/serial.ts` が空であること
+- [x] **Step 4: コミットする** — `docs: explain recovering the last measurement`
 
 ## 完了の報告
 

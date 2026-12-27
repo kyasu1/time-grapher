@@ -32,7 +32,7 @@ WT-2000での測定は、振動や雑音の少ない場所で行いたい。今�
 - 赤ボタンの遠隔操作（WT-2000は出力専用）
 - LANの外からの利用、ログイン、HTTPS
 - 測定履歴、Piのディスクへの保存、Piでの解析
-- ページの再読み込みやタブを閉じた後の測定の復元
+- ページの再読み込みやタブを閉じた後の測定の復元（直前の1回は [直前の測定を取り戻す機能 設計書](2026-12-27-recover-measurement-design.md) で戻せる。2回以上前の測定は対象外）
 - スマートフォン向けの最適化
 - 複数のWT-2000の同時接続
 
@@ -150,7 +150,7 @@ web/src/
 | `hello` | `protocol: 1`, `resume: "new" \| "ok" \| "gap"`, `session: string \| null`, `offset`, `device`, `now` | `open` への返事 |
 | `data` | `offset`, `at`, `b64`（Base64） | 記録1件ごと |
 | `device` | `state: "ready" \| "missing" \| "ambiguous" \| "error"`, `session`, `now` | 状態が変わったとき |
-| `clock` | `now` | 1秒ごと |
+| `clock` | `now`, `lastMeasurement: number \| null` | 1秒ごと |
 
 `now` は `at` と同じ時計。
 
@@ -279,7 +279,7 @@ web/src/
 
 サーバー接続では、経過時間、最大測定時間、受信の途切れを、**すべてサーバーの時計で判定する**。
 
-- Portの `bytes` に任意の項目 `at` を、また新しいtag `clock`（`now`）を加える。`hello`、`device` の `now` は使わず、溜まったデータの処理前に時計を進めない。
+- Portの `bytes` に任意の項目 `at` を、また新しいtag `clock`（`now`, `lastMeasurement`）を加える。`lastMeasurement` は最後の測定の先頭位置で、まだなければ `null`。`hello`、`device` の `now` は使わず、溜まったデータの処理前に時計を進めない。
 - 今つないでいる、または最後につないだ接続先がサーバーのとき、1秒ごとの `Tick` では時刻の更新も判定もしない。代わりに `clock` で既存の `tickUpdate` と同じ処理をする。
 - `at` 付きの `bytes` は、(1) 時計を `at` に進めて最大測定時間を判定、(2) バイトを解析、(3) `at` を最終受信時刻とし、測定が始まったなら開始時刻にする、の順で処理する。`Time.now` は使わない。
 - 届いていない間は時計が進まないので、切断中に誤って打ち切ることはない。

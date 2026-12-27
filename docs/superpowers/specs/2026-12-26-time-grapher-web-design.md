@@ -321,6 +321,7 @@ Elm → JS:
 | `print` | | `window.print()` |
 | `saveCapture` | | 生データを保存 |
 | `clearCapture` | | 生データを消去 |
+| `recover` | | Piに残っている直前の測定の先頭から受け取り直す（[直前の測定を取り戻す機能 設計書](2026-12-27-recover-measurement-design.md)） |
 | `setDocumentTitle` | `title` | タブ名を変更 |
 
 JS → Elm:
@@ -329,7 +330,7 @@ JS → Elm:
 |---|---|
 | `connection` | `state: "disconnected" \| "connecting" \| "connected" \| "disconnecting" \| "reconnecting"`, `reason: String \| null` |
 | `bytes` | `bytes: [Int]`, `at: Int`（サーバー接続のみ。任意） |
-| `clock` | `now: Int`（サーバー接続のみ） |
+| `clock` | `now: Int`, `lastMeasurement: Int \| null`（サーバー接続のみ。直前の測定の先頭位置。ないときは `null`） |
 | `serialWarning` | `code: String` |
 | `textDecoded` | `measurementId: Int, text: String` |
 | `captureSize` | `bytes: Int, full: Bool` |
