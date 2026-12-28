@@ -1293,4 +1293,65 @@ suite =
                 in
                 Expect.equal ( Nothing, [], [] )
                     ( reset.sevenBeat, reset.rateLines, reset.otherRateLines )
+        , Test.test "オンのまま再生を始めると、最初の行を待たずにオフになり、両方の線と選択が消える" <|
+            \_ ->
+                let
+                    base =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition bothStartModel
+
+                    onWithLines =
+                        base
+                            |> createLine 100 100 200 100
+                            |> step ToggleSevenBeat
+                            |> createLine 100 200 300 200
+                            |> step (SelectRateLine 2)
+
+                    replayed =
+                        step (FileLoaded (BytesEncode.encode (BytesEncode.sequence []))) onWithLines
+
+                    graph =
+                        Main.graphMeasurement replayed
+                in
+                Expect.all
+                    [ \_ -> Expect.equal Nothing replayed.sevenBeat
+                    , \_ -> Expect.equal [] replayed.rateLines
+                    , \_ -> Expect.equal [] replayed.otherRateLines
+                    , \_ -> Expect.equal Nothing replayed.selectedRateLineId
+                    , \_ -> Expect.equal True replayed.playing
+                    , \_ -> Expect.equal base.measurement.rows graph.rows
+                    , \_ -> Expect.equal sevenCondition graph.condition
+                    ]
+                    ()
+        , Test.test "行のない再生が終わっても7振動表示は戻らず、元のグラフのままになる" <|
+            \_ ->
+                let
+                    base =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition bothStartModel
+
+                    onWithLines =
+                        base
+                            |> createLine 100 100 200 100
+                            |> step ToggleSevenBeat
+                            |> createLine 100 200 300 200
+
+                    replayBytes =
+                        BytesEncode.encode (BytesEncode.sequence [ BytesEncode.unsignedInt8 0x1D ])
+
+                    finished =
+                        onWithLines
+                            |> step (FileLoaded replayBytes)
+                            |> step PlaybackTick
+
+                    graph =
+                        Main.graphMeasurement finished
+                in
+                Expect.all
+                    [ \_ -> Expect.equal False finished.playing
+                    , \_ -> Expect.equal Nothing finished.sevenBeat
+                    , \_ -> Expect.equal [] finished.rateLines
+                    , \_ -> Expect.equal [] finished.otherRateLines
+                    , \_ -> Expect.equal base.measurement.rows graph.rows
+                    , \_ -> Expect.equal sevenCondition graph.condition
+                    ]
+                    ()
         ]

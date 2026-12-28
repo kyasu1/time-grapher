@@ -158,7 +158,7 @@ convert : Array Row -> Maybe (Array Row)                 -- 4.4の判定と4.5�
 **Files:**
 - Modify: `docs/manual/index.html`, `docs/manual/time-grapher-manual.pdf`, `docs/manual/images/`（変わったものだけ）, `docs/superpowers/specs/2026-12-26-time-grapher-web-design.md`, `README.md`
 
-- [ ] **Step 1: 取扱説明書に加える**
+- [x] **Step 1: 取扱説明書に加える**
   - 使い方: 「25,200振動（7振動）の時計は、WT-2000が `F=8.0` と表示し、グラフが7本の線に分かれます。測定後に［7振動で表示］を入れると1本の線になります。元の生データは変わりません。」
   - 振り角は表示できないこと、線から外れた点の位置は正確でないこと。
   - 「困ったとき」に「グラフが同じ間隔の何本もの線に分かれる」を加える。

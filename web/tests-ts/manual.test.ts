@@ -29,6 +29,13 @@ describe('取扱説明書', () => {
     expect(missing).toEqual([]);
   });
 
+  it('7振動で表示は、測定中でなく F=8.0 のグラフがあるときに出ると書く', () => {
+    const html = readFileSync(join(manualDir, 'index.html'), 'utf8');
+    expect(html).toContain(
+      '25,200振動（7振動）の時計を1本の線で表示。測定中でなく、F=8.0のグラフがあるときに出る。',
+    );
+  });
+
   it('外部のスクリプトや読み込みを使わず、PDF が生成されている', () => {
     const html = readFileSync(join(manualDir, 'index.html'), 'utf8');
     const css = readFileSync(join(manualDir, 'manual.css'), 'utf8');

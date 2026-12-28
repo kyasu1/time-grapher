@@ -1490,6 +1490,10 @@ startReplay bytes model =
         ( { model
             | measurement = Measurement.arm model.measurement
             , parser = Protocol.reset model.parser
+            , rateLines = []
+            , otherRateLines = []
+            , sevenBeat = Nothing
+            , selectedRateLineId = Nothing
             , playbackQueue = chunks
             , playing = True
             , stale = False
