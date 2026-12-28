@@ -136,7 +136,7 @@ convert : Array Row -> Maybe (Array Row)                 -- 4.4の判定と4.5�
 **Files:**
 - Test: `web/e2e/graph.spec.ts`
 
-- [ ] **Step 1: E2Eを書く**（データは `capture('05-f7-as-f8.bin')`）
+- [x] **Step 1: E2Eを書く**（データは `capture('05-f7-as-f8.bin')`）
 
 | テスト | 期待 |
 |---|---|
@@ -150,8 +150,8 @@ convert : Array Row -> Maybe (Array Row)                 -- 4.4の判定と4.5�
 
 再生したデータの生データ保存が、現在の仕様でできない場合は、`server.spec.ts` と同じ偽のサーバー経由で確かめる。
 
-- [ ] **Step 2: 確認する** — `npm run build && npm run e2e` がすべて通る。オンのスクリーンショットを撮り、線が1本で、右へ向かって緩やかに下がる（遅れ約5秒/日）ことを目で確かめる。
-- [ ] **Step 3: コミットする**（`test(web): cover seven-beat view end to end`）
+- [x] **Step 2: 確認する** — `npm run build && npm run e2e` がすべて通る。オンのスクリーンショットを撮り、線が1本で、右へ向かって緩やかに下がる（遅れ約5秒/日）ことを目で確かめる。
+- [x] **Step 3: コミットする**（`test(web): cover seven-beat view end to end`）
 
 ### Task 4: 文書
 

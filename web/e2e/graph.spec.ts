@@ -29,6 +29,17 @@ async function saveWithName(page: Page, name: string): Promise<string> {
   return download.suggestedFilename();
 }
 
+async function savePngBytes(page: Page, name: string): Promise<Buffer> {
+  await openSaveDialog(page);
+  await page.locator('#save-filename').fill(name);
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'ダウンロード', exact: true }).click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  expect(path).not.toBeNull();
+  return readFileSync(path!);
+}
+
 function rowBytes(): number[] {
   return [
     0x1d, 0x2a, 0x30, 0x01,
@@ -2536,5 +2547,93 @@ test('375行の測定でも下書きは少数のpathにまとまり、描画が�
   expect(dom.totalPaths).toBeLessThanOrEqual(dom.rows + 4);
   await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 10_000 });
   expect(Date.now() - started).toBeLessThan(10_000);
+});
+
+test('05-f7-as-f8を再生すると7振動で表示を切り替えられ、元に戻すとSVGが一致する', async ({ page }) => {
+  await openApp(page);
+  await replay(page, capture('05-f7-as-f8.bin'));
+
+  const checkbox = page.getByLabel('7振動で表示', { exact: true });
+  await expect(checkbox).toBeVisible();
+  await expect(checkbox).not.toBeChecked();
+  await expect(page.locator('#phase-detail')).toContainText('F=8.0');
+  await expect(page.locator('#graph')).toContainText('F=8.0');
+  const before = await page.locator('#graph').evaluate((el) => el.outerHTML);
+
+  await checkbox.check();
+  await expect(page.locator('#phase-detail')).toContainText('→ 7振動で再計算');
+  await expect(page.locator('#graph')).toContainText('→ 7振動で再計算');
+  await expect(page.locator('#export-graph')).toContainText('→ 7振動で再計算');
+  await expect(page.locator('#print-graph [data-print-kind="condition"]')).toContainText(
+    '→ 7振動で再計算',
+  );
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+
+  await checkbox.uncheck();
+  await expect(page.locator('#phase-detail')).not.toContainText('→ 7振動で再計算');
+  await expect
+    .poll(async () => await page.locator('#graph').evaluate((el) => el.outerHTML))
+    .toBe(before);
+});
+
+test('7振動で表示のPNGはオフのときと内容が違う', async ({ page }) => {
+  await openApp(page);
+  await replay(page, capture('05-f7-as-f8.bin'));
+
+  const off = await savePngBytes(page, 'off');
+  await page.getByLabel('7振動で表示', { exact: true }).check();
+  await expect(page.locator('#phase-detail')).toContainText('→ 7振動で再計算');
+  const on = await savePngBytes(page, 'on');
+  expect(on.equals(off)).toBe(false);
+});
+
+test('7振動で表示のまま生データを保存すると元のファイルと一致する', async ({ page }) => {
+  await installFakeSerial(page);
+  await openApp(page);
+  await connectAndArm(page);
+  const original = readFileSync(capture('05-f7-as-f8.bin'));
+  for (let offset = 0; offset < original.length; offset += 20000) {
+    await fakeSerial(page, 'sendBytes', Array.from(original.subarray(offset, offset + 20000)));
+  }
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+
+  const checkbox = page.getByLabel('7振動で表示', { exact: true });
+  await expect(checkbox).toBeVisible();
+  await checkbox.check();
+  await expect(page.locator('#phase-detail')).toContainText('→ 7振動で再計算');
+
+  await page.locator('#raw-data summary').click();
+  const downloadPromise = page.waitForEvent('download');
+  await page.locator('#raw-data').getByRole('button', { name: '保存', exact: true }).click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  expect(path).not.toBeNull();
+  expect(readFileSync(path!).equals(original)).toBe(true);
+});
+
+test('7振動で表示のまま別のファイルを再生すると新しい測定になり、F=5.0ではチェックが出ない', async ({
+  page,
+}) => {
+  await openApp(page);
+  await replay(page, capture('05-f7-as-f8.bin'));
+  const checkbox = page.getByLabel('7振動で表示', { exact: true });
+  await checkbox.check();
+  await expect(page.locator('#phase-detail')).toContainText('→ 7振動で再計算');
+
+  await page.locator('input[type="file"]').setInputFiles(capture('04-auto-stop.bin'));
+  await expect(page.locator('#point-count')).toHaveText('2,992 / 3,000 打点', {
+    timeout: 20_000,
+  });
+  await expect(page.locator('#phase-detail')).toContainText('F=5.0');
+  await expect(page.locator('#phase-detail')).not.toContainText('7振動で再計算');
+  await expect(page.getByLabel('7振動で表示', { exact: true })).toHaveCount(0);
+});
+
+test('02-early-stop.binを再生すると7振動チェックは出ない', async ({ page }) => {
+  await openApp(page);
+  await replay(page, capture('02-early-stop.bin'));
+  await expect(page.locator('#point-count')).toHaveText('336 / 3,000 打点');
+  await expect(page.getByLabel('7振動で表示', { exact: true })).toHaveCount(0);
 });
 
