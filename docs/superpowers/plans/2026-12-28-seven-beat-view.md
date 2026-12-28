@@ -162,7 +162,7 @@ convert : Array Row -> Maybe (Array Row)                 -- 4.4の判定と4.5�
   - 使い方: 「25,200振動（7振動）の時計は、WT-2000が `F=8.0` と表示し、グラフが7本の線に分かれます。測定後に［7振動で表示］を入れると1本の線になります。元の生データは変わりません。」
   - 振り角は表示できないこと、線から外れた点の位置は正確でないこと。
   - 「困ったとき」に「グラフが同じ間隔の何本もの線に分かれる」を加える。
-- [ ] **Step 2: 元の設計書を更新する** — 1章「対象外」の「タイムグラフ以外の測定値の表示」の近くに、7振動の表示は新しい設計書を参照と書く。11章の実機データの一覧に `05-f7-as-f8.bin` を加える。`README.md` の「できること」に1行加える。
-- [ ] **Step 3: PDFを作り直す** — `npm run build && npm run manual`。10ページのままで、全ページを目で確かめる。`npm run test:ts` が通る。
-- [ ] **Step 4: 全体を確認する** — `npm test && npm run check && npm run build && npm run e2e`
-- [ ] **Step 5: コミットし、`claude` へagmsgで報告する**（`docs: explain seven-beat view`）。報告には、コミットの一覧、テストの件数と結果、計画から変えた点、残った懸念を書く。
+- [x] **Step 2: 元の設計書を更新する** — 1章「対象外」の「タイムグラフ以外の測定値の表示」の近くに、7振動の表示は新しい設計書を参照と書く。11章の実機データの一覧に `05-f7-as-f8.bin` を加える。`README.md` の「できること」に1行加える。
+- [x] **Step 3: PDFを作り直す** — `npm run build && npm run manual`。10ページのままで、全ページを目で確かめる。`npm run test:ts` が通る。
+- [x] **Step 4: 全体を確認する** — `npm test && npm run check && npm run build && npm run e2e`
+- [x] **Step 5: コミットし、`claude` へagmsgで報告する**（`docs: explain seven-beat view`）。報告には、コミットの一覧、テストの件数と結果、計画から変えた点、残った懸念を書く。
