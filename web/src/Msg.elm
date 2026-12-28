@@ -25,6 +25,7 @@ type Msg
     | SetOrientation Orientation
     | SetScale Float
     | ToggleAutoScroll
+    | ToggleSevenBeat
     | ToggleShowTicks
     | ToggleShowRateLines
     | ToggleNotifyFinish

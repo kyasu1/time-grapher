@@ -106,7 +106,7 @@ convert : Array Row -> Maybe (Array Row)                 -- 4.4の判定と4.5�
   - `Main.canToggleSevenBeat : Model -> Bool` と `Main.graphMeasurement : Model -> Measurement`（どちらも公開する）
   - `ViewModel.graphMeasurement : Measurement`、`ViewModel.sevenBeat : Maybe Bool`（`Nothing` は表示しない、`Just` はチェックの状態）
 
-- [ ] **Step 1: `MainTest.elm` に失敗するテストを書く**
+- [x] **Step 1: `MainTest.elm` に失敗するテストを書く**
 
 | テスト | 期待 |
 |---|---|
@@ -121,15 +121,15 @@ convert : Array Row -> Maybe (Array Row)                 -- 4.4の判定と4.5�
 | オンのまま待機し、新しい測定の最初の行を受信 | `sevenBeat == Nothing`、`rateLines` と `otherRateLines` が空 |
 | オンのまま `ResetPressed` | 同上 |
 
-- [ ] **Step 2: 失敗を確認する** — `npx elm-test tests/MainTest.elm`
-- [ ] **Step 3: 実装する**
+- [x] **Step 2: 失敗を確認する** — `npx elm-test tests/MainTest.elm`
+- [x] **Step 3: 実装する**
 
 `rateLines` を空にしている既存の箇所のうち、リセット（835行付近）と新しい測定の最初の行（1161行付近）で、`otherRateLines` と `sevenBeat` も戻す。`DeleteAllRateLines` では戻さない。再生は最初の行で戻る。
 
 `View` では、`Graph.view`（2か所）、`PrintGraph.view`、画面上部の測定条件の文字に `graphMeasurement` を使う。打点数、状態の文言、終了の表示は `measurement` のまま。チェックボックスは［自動スクロール］の次に、既存の `checkLabel "7振動で表示"` で置く。
 
-- [ ] **Step 4: 確認する** — `npm test && npm run check`
-- [ ] **Step 5: コミットする**（`feat(web): add seven-beat view toggle`）
+- [x] **Step 4: 確認する** — `npm test && npm run check`
+- [x] **Step 5: コミットする**（`feat(web): add seven-beat view toggle`）
 
 ### Task 3: 画面を通した確認
 

@@ -1,17 +1,20 @@
 module MainTest exposing (suite)
 
-import Array
+import Array exposing (Array)
+import Bitwise
 import Bytes.Encode as BytesEncode
 import Expect
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Main exposing (Model)
+import Measurement
 import Msg exposing (DragState(..), Msg(..))
 import Ports exposing (FromJs(..))
+import SevenBeat
 import Settings
 import Test exposing (Test)
 import Time
-import Types exposing (Connection(..), ConnectionSource(..), EndReason(..), Phase(..), Settings)
+import Types exposing (Connection(..), ConnectionSource(..), EndReason(..), Phase(..), Row, Settings)
 
 
 rowBytes : List Int
@@ -146,6 +149,71 @@ createLine x1 y1 x2 y2 model =
         |> step (PointerDown x1 y1)
         |> step (PointerMove x2 y2)
         |> step PointerUp
+
+
+wrap360 : Float -> Float
+wrap360 x =
+    x - 360 * toFloat (floor (x / 360))
+
+
+syntheticRows : Float -> Float -> Array Row
+syntheticRows f r =
+    let
+        p =
+            5760 / f * (1 - r / 86400)
+
+        bytesForRow i =
+            List.foldl
+                (\bit arr ->
+                    let
+                        n =
+                            i * 8 + bit
+
+                        k =
+                            floor ((toFloat n * 720 + 300) / p)
+
+                        col =
+                            12 + round (wrap360 (100 + toFloat k * p))
+                    in
+                    case Array.get col arr of
+                        Just byte ->
+                            Array.set col (Bitwise.or byte (Bitwise.shiftRightBy bit 0x80)) arr
+
+                        Nothing ->
+                            arr
+                )
+                (Array.repeat 384 0)
+                (List.range 0 7)
+                |> Array.toList
+    in
+    Array.initialize 375 (\i -> Measurement.makeRow i (bytesForRow i))
+
+
+sevenRows : Array Row
+sevenRows =
+    syntheticRows 7 0
+
+
+eightRows : Array Row
+eightRows =
+    syntheticRows 8 0
+
+
+sevenCondition : String
+sevenCondition =
+    "No.00/00_00:10:28_+27C3  F=8.0"
+
+
+withPhaseRows : Phase -> Array Row -> String -> Model -> Model
+withPhaseRows phase rows condition model =
+    { model
+        | measurement =
+            { phase = phase
+            , rows = rows
+            , condition = condition
+            , warnings = []
+            }
+    }
 
 
 suite : Test
@@ -1034,4 +1102,195 @@ suite =
                 in
                 Expect.equal ( [ "pi-recover-gone" ], [] )
                     ( errored.errors, reconnected.errors )
+        , Test.test "7振動チェックは行があり F=8.0 で Measuring 以外なら出る" <|
+            \_ ->
+                let
+                    ended =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition startModel
+
+                    armedModel =
+                        withPhaseRows Armed sevenRows sevenCondition startModel
+
+                    idle =
+                        withPhaseRows Idle sevenRows sevenCondition startModel
+                in
+                Expect.equal [ True, True, True ]
+                    (List.map Main.canToggleSevenBeat [ ended, armedModel, idle ])
+        , Test.test "Measuring・行なし・F=6.0・条件が空ではチェックが出ず、切り替えても変わらない" <|
+            \_ ->
+                let
+                    models =
+                        [ withPhaseRows Measuring sevenRows sevenCondition startModel
+                        , withPhaseRows (Ended Completed) Array.empty sevenCondition startModel
+                        , withPhaseRows (Ended Completed) sevenRows "No.00/00_00:10:28_+27C3  F=6.0" startModel
+                        , withPhaseRows (Ended Completed) sevenRows "" startModel
+                        ]
+
+                    after =
+                        List.map (step ToggleSevenBeat) models
+                in
+                Expect.equal ( [ False, False, False, False ], models )
+                    ( List.map Main.canToggleSevenBeat models, after )
+        , Test.test "7振動の行で切り替えると graphMeasurement が変換後になり measurement は変わらない" <|
+            \_ ->
+                let
+                    base =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition startModel
+
+                    after =
+                        step ToggleSevenBeat base
+
+                    converted =
+                        SevenBeat.convert base.measurement.rows
+
+                    graph =
+                        Main.graphMeasurement after
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (after.sevenBeat /= Nothing)
+                    , \_ -> Expect.equal converted after.sevenBeat
+                    , \_ -> Expect.equal (Maybe.withDefault Array.empty converted) graph.rows
+                    , \_ -> Expect.equal (sevenCondition ++ " → 7振動で再計算") graph.condition
+                    , \_ -> Expect.equal base.measurement after.measurement
+                    ]
+                    ()
+        , Test.test "7振動表示をもう一度切り替えると元に戻る" <|
+            \_ ->
+                let
+                    base =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition startModel
+
+                    after =
+                        base
+                            |> step ToggleSevenBeat
+                            |> step ToggleSevenBeat
+                in
+                Expect.equal ( Nothing, after.measurement )
+                    ( after.sevenBeat, Main.graphMeasurement after )
+        , Test.test "7振動でない行では切り替わらず、見つからない旨を通知する" <|
+            \_ ->
+                let
+                    base =
+                        withPhaseRows (Ended Completed) eightRows sevenCondition startModel
+
+                    after =
+                        step ToggleSevenBeat base
+                in
+                Expect.equal
+                    ( Nothing
+                    , Just "7振動の並びが見つかりませんでした。元のグラフを表示しています。"
+                    )
+                    ( after.sevenBeat, after.notice )
+        , Test.test "測定線は表示ごとに分かれ、切り替えて戻すと元に戻る" <|
+            \_ ->
+                let
+                    base =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition startModel
+
+                    withA =
+                        createLine 100 100 200 100 base
+
+                    on =
+                        step ToggleSevenBeat withA
+
+                    withB =
+                        createLine 100 200 300 200 on
+
+                    off =
+                        step ToggleSevenBeat withB
+
+                    onAgain =
+                        step ToggleSevenBeat off
+                in
+                Expect.all
+                    [ \_ ->
+                        Expect.equal [ [ 1 ], [], [ 2 ], [ 1 ], [ 2 ] ]
+                            (List.map (\m -> List.map .id m.rateLines) [ withA, on, withB, off, onAgain ])
+                    , \_ -> Expect.equal withA.rateLines on.otherRateLines
+                    , \_ -> Expect.equal withB.rateLines onAgain.rateLines
+                    ]
+                    ()
+        , Test.test "オンの間にすべて削除しても、オフに戻すと元の線が残っている" <|
+            \_ ->
+                let
+                    base =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition startModel
+
+                    withA =
+                        createLine 100 100 200 100 base
+
+                    deleted =
+                        withA
+                            |> step ToggleSevenBeat
+                            |> step DeleteAllRateLines
+
+                    off =
+                        step ToggleSevenBeat deleted
+                in
+                Expect.equal ( withA.rateLines, withA.rateLines )
+                    ( off.rateLines, deleted.otherRateLines )
+        , Test.test "切り替えると選択とドラッグは解除される" <|
+            \_ ->
+                let
+                    base =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition startModel
+
+                    draggingA =
+                        base
+                            |> createLine 100 100 200 100
+                            |> step (SelectRateLine 1)
+                            |> step (PointerDown 100 100)
+
+                    on =
+                        step ToggleSevenBeat draggingA
+
+                    draggingB =
+                        on
+                            |> createLine 100 200 300 200
+                            |> step (SelectRateLine 2)
+                            |> step (PointerDown 100 200)
+
+                    off =
+                        step ToggleSevenBeat draggingB
+                in
+                Expect.equal [ ( Nothing, NotDragging ), ( Nothing, NotDragging ) ]
+                    [ ( on.selectedRateLineId, on.dragState )
+                    , ( off.selectedRateLineId, off.dragState )
+                    ]
+        , Test.test "オンのまま新しい測定の最初の行を受信するとオフになり、両方の線が消える" <|
+            \_ ->
+                let
+                    base =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition (connected startModel)
+
+                    onWithLines =
+                        base
+                            |> createLine 100 100 200 100
+                            |> step ToggleSevenBeat
+                            |> createLine 100 200 300 200
+
+                    afterRow =
+                        onWithLines
+                            |> step WaitPressed
+                            |> step (FromJs (Bytes rowBytes))
+                in
+                Expect.equal ( Nothing, [], [] )
+                    ( afterRow.sevenBeat, afterRow.rateLines, afterRow.otherRateLines )
+        , Test.test "オンのままリセットするとオフになり、両方の線が消える" <|
+            \_ ->
+                let
+                    base =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition startModel
+
+                    onWithLines =
+                        base
+                            |> createLine 100 100 200 100
+                            |> step ToggleSevenBeat
+                            |> createLine 100 200 300 200
+
+                    reset =
+                        step ResetPressed onWithLines
+                in
+                Expect.equal ( Nothing, [], [] )
+                    ( reset.sevenBeat, reset.rateLines, reset.otherRateLines )
         ]

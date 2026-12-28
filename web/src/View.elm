@@ -25,6 +25,8 @@ type alias ViewModel =
     , copySupported : Bool
     , connectDialog : Maybe ConnectDialog
     , measurement : Measurement
+    , graphMeasurement : Measurement
+    , sevenBeat : Maybe Bool
     , settings : Settings
     , rateLines : List RateLine
     , selectedRateLineId : Maybe Int
@@ -686,11 +688,11 @@ runDetail model =
                 "3,000打点で自動的に終わります。"
 
             Ended _ ->
-                if String.isEmpty model.measurement.condition then
+                if String.isEmpty model.graphMeasurement.condition then
                     "グラフをなぞると、日差を読み取れます。"
 
                 else
-                    model.measurement.condition
+                    model.graphMeasurement.condition
 
 
 elapsedView : Maybe Int -> List (Html.Html Msg)
@@ -1011,7 +1013,7 @@ saveKeyDecoder =
 toolsView : ViewModel -> Html.Html Msg
 toolsView model =
     Html.div [ Attr.class "tools" ]
-        [ Html.input
+        ([ Html.input
             [ Attr.id "title-input"
             , Attr.type_ "text"
             , Attr.class "title"
@@ -1048,6 +1050,14 @@ toolsView model =
         , checkLabel "測定線" model.settings.showRateLines ToggleShowRateLines
         , checkLabel "自動スクロール" model.settings.autoScroll ToggleAutoScroll
         ]
+            ++ (case model.sevenBeat of
+                    Nothing ->
+                        []
+
+                    Just checked ->
+                        [ checkLabel "7振動で表示" checked ToggleSevenBeat ]
+               )
+        )
 
 
 radioOption : String -> String -> Bool -> Msg -> Html.Html Msg
@@ -1110,7 +1120,7 @@ paperView model rows =
                 [ Graph.view
                     model.title
                     model.settings
-                    model.measurement
+                    model.graphMeasurement
                     model.rateLines
                     model.selectedRateLineId
                     model.previewLine
@@ -1139,7 +1149,7 @@ paperView model rows =
                 [ Graph.view
                     model.title
                     model.settings
-                    model.measurement
+                    model.graphMeasurement
                     model.rateLines
                     model.selectedRateLineId
                     Nothing
@@ -1599,8 +1609,8 @@ printArea model =
         [ Attr.id "print-area"
         , Attr.class ("print-only " ++ printClass model.settings)
         ]
-        [ Graph.exportView model.title model.settings model.measurement model.rateLines
-        , PrintGraph.view model.title model.settings model.measurement model.rateLines
+        [ Graph.exportView model.title model.settings model.graphMeasurement model.rateLines
+        , PrintGraph.view model.title model.settings model.graphMeasurement model.rateLines
         ]
 
 

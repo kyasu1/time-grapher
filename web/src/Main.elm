@@ -10,9 +10,11 @@ module Main exposing
     , showNoBeats
     , tabTitle
     , canRecover
+    , canToggleSevenBeat
+    , graphMeasurement
     )
 
-import Array
+import Array exposing (Array)
 import Browser
 import Browser.Dom as Dom
 import Bytes
@@ -27,9 +29,10 @@ import Ports exposing (FromJs(..))
 import Protocol
 import RateLine
 import Settings
+import SevenBeat
 import Task
 import Time
-import Types exposing (Connection(..), ConnectionSource(..), EndReason(..), Event(..), Measurement, Orientation(..), Phase(..), Point, PrintPosition, RateLine, Settings, Warning)
+import Types exposing (Connection(..), ConnectionSource(..), EndReason(..), Event(..), Measurement, Orientation(..), Phase(..), Point, PrintPosition, RateLine, Row, Settings, Warning)
 import View
 
 
@@ -44,6 +47,8 @@ type alias Model =
     , settings : Settings
     , parser : Protocol.Parser
     , rateLines : List RateLine
+    , otherRateLines : List RateLine
+    , sevenBeat : Maybe (Array Row)
     , selectedRateLineId : Maybe Int
     , nextRateLineId : Int
     , nextMeasurementId : Int
@@ -126,6 +131,8 @@ initModel flags =
             , settings = settings
             , parser = Protocol.initial
             , rateLines = []
+            , otherRateLines = []
+            , sevenBeat = Nothing
             , selectedRateLineId = Nothing
             , nextRateLineId = 1
             , nextMeasurementId = 1
@@ -209,6 +216,8 @@ viewModel m =
     , copySupported = m.copySupported
     , connectDialog = m.connectDialog
     , measurement = m.measurement
+    , graphMeasurement = graphMeasurement m
+    , sevenBeat = if canToggleSevenBeat m then Just (m.sevenBeat /= Nothing) else Nothing
     , settings = m.settings
     , rateLines = m.rateLines
     , selectedRateLineId = m.selectedRateLineId
@@ -335,6 +344,9 @@ update msg model =
 
         ToggleAutoScroll ->
             saveSetting model (\s -> { s | autoScroll = not s.autoScroll })
+
+        ToggleSevenBeat ->
+            toggleSevenBeat model
 
         ToggleShowTicks ->
             saveSetting model (\s -> { s | showTicks = not s.showTicks })
@@ -833,6 +845,8 @@ resetModel model =
         | measurement = Measurement.initial
         , parser = Protocol.reset model.parser
         , rateLines = []
+        , otherRateLines = []
+        , sevenBeat = Nothing
         , selectedRateLineId = Nothing
         , dragState = NotDragging
         , startTime = Nothing
@@ -851,6 +865,69 @@ resetModel model =
       }
     , Ports.toJs (Ports.encodeSetDocumentTitle (tabTitle model.title))
     )
+
+
+canToggleSevenBeat : Model -> Bool
+canToggleSevenBeat model =
+    model.measurement.phase
+        /= Measuring
+        && not (Array.isEmpty model.measurement.rows)
+        && String.contains "F=8.0" model.measurement.condition
+
+
+graphMeasurement : Model -> Measurement
+graphMeasurement model =
+    case model.sevenBeat of
+        Just rows ->
+            let
+                m =
+                    model.measurement
+            in
+            { m
+                | rows = rows
+                , condition = m.condition ++ " → 7振動で再計算"
+            }
+
+        Nothing ->
+            model.measurement
+
+
+toggleSevenBeat : Model -> ( Model, Cmd Msg )
+toggleSevenBeat model =
+    if not (canToggleSevenBeat model) then
+        ( model, Cmd.none )
+
+    else
+        case model.sevenBeat of
+            Just _ ->
+                ( { model
+                    | sevenBeat = Nothing
+                    , rateLines = model.otherRateLines
+                    , otherRateLines = model.rateLines
+                    , selectedRateLineId = Nothing
+                    , dragState = NotDragging
+                  }
+                , Cmd.none
+                )
+
+            Nothing ->
+                case SevenBeat.convert model.measurement.rows of
+                    Nothing ->
+                        ( { model | notice = Just "7振動の並びが見つかりませんでした。元のグラフを表示しています。" }
+                        , Cmd.none
+                        )
+
+                    Just converted ->
+                        ( { model
+                            | sevenBeat = Just converted
+                            , rateLines = model.otherRateLines
+                            , otherRateLines = model.rateLines
+                            , selectedRateLineId = Nothing
+                            , dragState = NotDragging
+                            , notice = Nothing
+                          }
+                        , Cmd.none
+                        )
 
 
 canRecover : Model -> Bool
@@ -1159,6 +1236,8 @@ applyEventToModel event model cmds =
                                 , nextMeasurementId = id + 1
                                 , currentMeasurementId = id
                                 , rateLines = []
+                                , otherRateLines = []
+                                , sevenBeat = Nothing
                                 , selectedRateLineId = Nothing
                                 , startTime = Nothing
                                 , lastDataTime = Nothing
