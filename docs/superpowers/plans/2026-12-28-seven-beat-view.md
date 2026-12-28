@@ -55,8 +55,8 @@ place : List Dot -> { placed : List Placed, ratio : Float }        -- 4.2と4.3�
 convert : Array Row -> Maybe (Array Row)                 -- 4.4の判定と4.5。変換しないときは Nothing
 ```
 
-- [ ] **Step 1: ブランチを作り、設計書、この計画書、テスト用データをコミットする**（`docs: add seven-beat view design and plan`）
-- [ ] **Step 2: `SevenBeatTest.elm` に失敗するテストを書く**
+- [x] **Step 1: ブランチを作り、設計書、この計画書、テスト用データをコミットする**（`docs: add seven-beat view design and plan`）
+- [x] **Step 2: `SevenBeatTest.elm` に失敗するテストを書く**
 
 合成データは枠 `n`（0〜2999）ごとに作る。`p = 5760 / F × (1 − r / 86400)`、`k = floor((n × 720 + 400 − 100) / p)`、`c = (100 + k × p + 片振り) mod 360`（片振りは `k` が奇数のときだけ足す）。雑音は外部パッケージを使わず、`n` が5の倍数の枠の `c` を `modBy 360 (n × 137)` に置き換える（20%）。
 
@@ -84,13 +84,13 @@ convert : Array Row -> Maybe (Array Row)                 -- 4.4の判定と4.5�
 | 同上の `beat` 140 の行 | 横線の点（column 12、16、…、372）がすべて立つ |
 | 同上の column 0 と 383、192 | それぞれ2拍ごと、4拍ごとに立つ |
 
-- [ ] **Step 3: 失敗を確認する** — `cd web && npx elm-test tests/SevenBeatTest.elm`。`SevenBeat` がないため失敗する。
-- [ ] **Step 4: 実装する**
+- [x] **Step 3: 失敗を確認する** — `cd web && npx elm-test tests/SevenBeatTest.elm`。`SevenBeat` がないため失敗する。
+- [x] **Step 4: 実装する**
 
 再帰は末尾再帰か `List.foldl` にする（3,000点でスタックを使い切らない）。`mod` は負の値でも0以上になるようにする。`place` に空のリストを渡したら `{ placed = [], ratio = 0 }`。`Row` は `Measurement.makeRow` で作る。
 
-- [ ] **Step 5: 確認する** — `npm run test:elm && npm run check` がすべて通る。
-- [ ] **Step 6: コミットする**（`feat(web): recalculate seven-beat graphs from F=8.0 data`）
+- [x] **Step 5: 確認する** — `npm run test:elm && npm run check` がすべて通る。
+- [x] **Step 6: コミットする**（`feat(web): recalculate seven-beat graphs from F=8.0 data`）
 
 ### Task 2: 切り替えと状態
 

@@ -49,6 +49,7 @@ row index separator =
     { index = index
     , path = ""
     , separator = separator
+    , bytes = []
     }
 
 

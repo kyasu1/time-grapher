@@ -57,6 +57,7 @@ type alias Row =
     { index : Int
     , path : String
     , separator : Bool
+    , bytes : List Int
     }
 
 

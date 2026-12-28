@@ -10,6 +10,7 @@ module Measurement exposing
     , checkTimeout
     , isStale
     , rowHasBeats
+    , makeRow
     )
 
 import Array
@@ -66,11 +67,7 @@ applyEvent event m =
                     { phase = Measuring
                     , rows =
                         Array.fromList
-                            [ { index = index
-                              , path = Geometry.rowPath index bytes
-                              , separator = GridPreview.detectSeparatorRow bytes
-                              }
-                            ]
+                            [ makeRow index bytes ]
                     , condition = ""
                     , warnings = []
                     }
@@ -87,10 +84,7 @@ applyEvent event m =
                         { m
                             | rows =
                                 Array.push
-                                    { index = index
-                                    , path = Geometry.rowPath index bytes
-                                    , separator = GridPreview.detectSeparatorRow bytes
-                                    }
+                                    (makeRow index bytes)
                                     m.rows
                         }
 
@@ -215,6 +209,15 @@ rowHasBeats bytes =
                 not (isGuideLine cols)
     in
     List.any hasBeat (List.range 0 7)
+
+
+makeRow : Int -> List Int -> Row
+makeRow index bytes =
+    { index = index
+    , path = Geometry.rowPath index bytes
+    , separator = GridPreview.detectSeparatorRow bytes
+    , bytes = bytes
+    }
 
 
 isFrameColumn : Int -> Bool

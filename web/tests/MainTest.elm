@@ -903,7 +903,7 @@ suite =
                             | measurement =
                                 { measurement
                                     | rows =
-                                        Array.push { index = 0, path = "", separator = False } measurement.rows
+                                        Array.push { index = 0, path = "", separator = False, bytes = [] } measurement.rows
                                 }
                         }
 
