@@ -399,8 +399,11 @@ buildRows placed =
 
                 chosen =
                     chooseByBeat placed minBeat
+
+                startOffset =
+                    lineStart placed
             in
-            Array.initialize rowCount (buildRow chosen)
+            Array.initialize rowCount (buildRow chosen startOffset)
 
 
 chooseByBeat : List Placed -> Int -> Dict Int Placed
@@ -426,8 +429,39 @@ chooseByBeat placed minBeat =
         placed
 
 
-buildRow : Dict Int Placed -> Int -> Row
-buildRow chosen rowIndex =
+lineStart : List Placed -> Float
+lineStart placed =
+    let
+        offsets =
+            placed
+                |> List.filter .onLine
+                |> List.take 9
+                |> List.map .offset
+                |> List.sort
+
+        n =
+            List.length offsets
+
+        at i =
+            List.drop i offsets |> List.head
+    in
+    if n == 0 then
+        0
+
+    else if modBy 2 n == 1 then
+        Maybe.withDefault 0 (at (n // 2))
+
+    else
+        case ( at (n // 2 - 1), at (n // 2) ) of
+            ( Just a, Just b ) ->
+                (a + b) / 2
+
+            _ ->
+                0
+
+
+buildRow : Dict Int Placed -> Float -> Int -> Row
+buildRow chosen startOffset rowIndex =
     let
         beats =
             List.range (rowIndex * 8) (rowIndex * 8 + 7)
@@ -462,7 +496,7 @@ buildRow chosen rowIndex =
                 Just p ->
                     let
                         col =
-                            dotColumn p.offset
+                            dotColumn startOffset p.offset
                     in
                     if col + 1 <= 383 then
                         [ col, col + 1 ]
@@ -486,11 +520,11 @@ buildRow chosen rowIndex =
     Measurement.makeRow rowIndex (Array.toList bytes)
 
 
-dotColumn : Float -> Int
-dotColumn offset =
+dotColumn : Float -> Float -> Int
+dotColumn startOffset offset =
     let
         scaled =
-            offset * 7 / 8
+            (offset - startOffset) * 7 / 8 + 180
 
         m =
             scaled - 360 * toFloat (floor (scaled / 360))

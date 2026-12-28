@@ -329,4 +329,55 @@ convertTests =
                                     && (if four then bitAt row beat 192 else True)
                 in
                 Expect.equal (List.repeat (maxBeat + 1) True) (List.map checkRow beats)
+    , Test.test "オメガ8800実データの変換後の線は中央から始まり、端の手前で終わる" <| \_ ->
+        case SevenBeat.convert (rowsFromDots omegaDots) of
+            Nothing ->
+                Expect.fail "変換されなかった"
+
+            Just rows ->
+                let
+                    dots =
+                        SevenBeat.extractDots rows
+                in
+                case ( List.head dots, List.reverse dots |> List.head ) of
+                    ( Just first, Just last ) ->
+                        Expect.all
+                            [ \_ -> Expect.within (Expect.Absolute 4) 192 (first.column + 12)
+                            , \_ -> Expect.within (Expect.Absolute 6) 309 (last.column + 12)
+                            , \_ -> Expect.lessThan 372 (last.column + 12)
+                            ]
+                            ()
+
+                    _ ->
+                        Expect.fail "変換後の点がない"
+    , Test.test "±60秒/日の7振動は、線が最初に端へ届くのが360拍前後になる" <| \_ ->
+        let
+            edgeBeat rate =
+                case SevenBeat.convert (rowsFromDots (syntheticDots 7 rate 0 False)) of
+                    Nothing ->
+                        Nothing
+
+                    Just rows ->
+                        SevenBeat.extractDots rows
+                            |> List.filter
+                                (\d ->
+                                    let
+                                        col =
+                                            d.column + 12
+                                    in
+                                    col <= 13 || col >= 371
+                                )
+                            |> List.head
+                            |> Maybe.map .slot
+        in
+        case ( edgeBeat 60, edgeBeat -60 ) of
+            ( Just plus, Just minus ) ->
+                Expect.all
+                    [ \_ -> Expect.within (Expect.Absolute 12) 360 (toFloat plus)
+                    , \_ -> Expect.within (Expect.Absolute 12) 360 (toFloat minus)
+                    ]
+                    ()
+
+            _ ->
+                Expect.fail "端へ届く拍が見つからない"
     ]
