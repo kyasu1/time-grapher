@@ -62,14 +62,14 @@
 - Produces: `ViewModel.sevenBeat : { checked : Bool, enabled : Bool }`。`checked = model.sevenBeat /= Nothing`、`enabled = canToggleSevenBeat model`。
 - Produces: `canToggleSevenBeat` は「`phase /= Measuring` かつ行がある」。条件文は見ない。
 
-- [ ] **Step 1: テストを直し、加える。**
+- [x] **Step 1: テストを直し、加える。**
   - MainTest: `F=6.0` と条件が空の測定（7振動の行）でも `canToggleSevenBeat` が `True` で、オンにすると変換される。`Measuring` と行なしは `False` で、`ToggleSevenBeat` を送っても変わらない。
   - E2E: 起動直後はチェックボックスが見えて `toBeDisabled`。`02-early-stop.bin` と `04-auto-stop.bin` の再生後は `toBeEnabled`。`04` で押すと「7振動の並びが見つかりませんでした。元のグラフを表示しています。」が出て、`not.toBeChecked`、`#graph` のHTMLは押す前と同じ。押すときは `check()` ではなく `click()` を使う（`check()` はチェックが付かないと失敗する）。
   - E2E: 再生中（`Measuring`）は `toBeDisabled`。
-- [ ] **Step 2:** `npx elm-test tests/MainTest.elm` の失敗を確認する。
-- [ ] **Step 3:** 実装する。
-- [ ] **Step 4:** `npx elm-test` と、該当するE2Eが通る。
-- [ ] **Step 5:** コミット `feat(web): always show the seven-beat checkbox`
+- [x] **Step 2:** `npx elm-test tests/MainTest.elm` の失敗を確認する。
+- [x] **Step 3:** 実装する。
+- [x] **Step 4:** `npx elm-test` と、該当するE2Eが通る。
+- [x] **Step 5:** コミット `feat(web): always show the seven-beat checkbox`
 
 ### Task 3: 再生する測定を選ぶ
 

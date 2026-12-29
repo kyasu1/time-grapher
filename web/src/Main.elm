@@ -217,7 +217,10 @@ viewModel m =
     , connectDialog = m.connectDialog
     , measurement = m.measurement
     , graphMeasurement = graphMeasurement m
-    , sevenBeat = if canToggleSevenBeat m then Just (m.sevenBeat /= Nothing) else Nothing
+    , sevenBeat =
+        { checked = m.sevenBeat /= Nothing
+        , enabled = canToggleSevenBeat m
+        }
     , settings = m.settings
     , rateLines = m.rateLines
     , selectedRateLineId = m.selectedRateLineId
@@ -872,7 +875,6 @@ canToggleSevenBeat model =
     model.measurement.phase
         /= Measuring
         && not (Array.isEmpty model.measurement.rows)
-        && String.contains "F=8.0" model.measurement.condition
 
 
 graphMeasurement : Model -> Measurement

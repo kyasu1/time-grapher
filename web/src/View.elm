@@ -26,7 +26,7 @@ type alias ViewModel =
     , connectDialog : Maybe ConnectDialog
     , measurement : Measurement
     , graphMeasurement : Measurement
-    , sevenBeat : Maybe Bool
+    , sevenBeat : { checked : Bool, enabled : Bool }
     , settings : Settings
     , rateLines : List RateLine
     , selectedRateLineId : Maybe Int
@@ -1046,17 +1046,11 @@ toolsView model =
                 , radioOption "scale" "100" (model.settings.scale == 1.0) (SetScale 1.0)
                 ]
             ]
-        , checkLabel "目盛り" model.settings.showTicks ToggleShowTicks
-        , checkLabel "測定線" model.settings.showRateLines ToggleShowRateLines
-        , checkLabel "自動スクロール" model.settings.autoScroll ToggleAutoScroll
+        , checkLabel "目盛り" model.settings.showTicks True ToggleShowTicks
+        , checkLabel "測定線" model.settings.showRateLines True ToggleShowRateLines
+        , checkLabel "自動スクロール" model.settings.autoScroll True ToggleAutoScroll
+        , checkLabel "7振動で表示" model.sevenBeat.checked model.sevenBeat.enabled ToggleSevenBeat
         ]
-            ++ (case model.sevenBeat of
-                    Nothing ->
-                        []
-
-                    Just checked ->
-                        [ checkLabel "7振動で表示" checked ToggleSevenBeat ]
-               )
         )
 
 
@@ -1075,12 +1069,13 @@ radioOption name label checked msg =
         ]
 
 
-checkLabel : String -> Bool -> Msg -> Html.Html Msg
-checkLabel label value msg =
+checkLabel : String -> Bool -> Bool -> Msg -> Html.Html Msg
+checkLabel label value enabled msg =
     Html.label [ Attr.class "chk" ]
         [ Html.input
             [ Attr.type_ "checkbox"
             , Attr.checked value
+            , Attr.disabled (not enabled)
             , Events.onCheck (\_ -> msg)
             ]
             []
@@ -1124,7 +1119,7 @@ paperView model rows =
                     model.rateLines
                     model.selectedRateLineId
                     model.previewLine
-                    (model.sevenBeat == Just True)
+                    model.sevenBeat.checked
                 , Html.div
                     [ Attr.id "graph-overlay"
                     , Attr.class "absolute inset-0"
@@ -1154,7 +1149,7 @@ paperView model rows =
                     model.rateLines
                     model.selectedRateLineId
                     Nothing
-                    (model.sevenBeat == Just True)
+                    model.sevenBeat.checked
                 ]
             ]
 
@@ -1493,8 +1488,8 @@ rateLineView lines selectedId =
 optionsView : ViewModel -> Html.Html Msg
 optionsView model =
     Html.div [ Attr.class "opts" ]
-        [ checkLabel "終了を通知" model.settings.notifyFinish ToggleNotifyFinish
-        , checkLabel "自動接続" model.settings.autoConnect ToggleAutoConnect
+        [ checkLabel "終了を通知" model.settings.notifyFinish True ToggleNotifyFinish
+        , checkLabel "自動接続" model.settings.autoConnect True ToggleAutoConnect
         , Html.label [ Attr.class "print-pos" ]
             [ Html.span [] [ Html.text "印刷位置" ]
             , Html.select
@@ -1611,8 +1606,8 @@ printArea model =
         [ Attr.id "print-area"
         , Attr.class ("print-only " ++ printClass model.settings)
         ]
-        [ Graph.exportView model.title model.settings model.graphMeasurement model.rateLines (model.sevenBeat == Just True)
-        , PrintGraph.view model.title model.settings model.graphMeasurement model.rateLines (model.sevenBeat == Just True)
+        [ Graph.exportView model.title model.settings model.graphMeasurement model.rateLines model.sevenBeat.checked
+        , PrintGraph.view model.title model.settings model.graphMeasurement model.rateLines model.sevenBeat.checked
         ]
 
 

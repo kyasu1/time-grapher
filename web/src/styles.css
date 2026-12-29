@@ -641,6 +641,16 @@ button:disabled {
   margin: 0;
 }
 
+.chk:has(input:disabled) {
+  color: #6b7785;
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.chk input:disabled {
+  cursor: not-allowed;
+}
+
 .stage {
   display: block;
 }

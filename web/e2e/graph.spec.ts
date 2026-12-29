@@ -2982,7 +2982,7 @@ test('7振動で表示のまま生データを保存すると元のファイル�
   expect(readFileSync(path!).equals(original)).toBe(true);
 });
 
-test('7振動で表示のまま別のファイルを再生すると新しい測定になり、F=5.0ではチェックが出ない', async ({
+test('7振動で表示のまま別のファイルを再生すると新しい測定になり、F=5.0でも外れて使える', async ({
   page,
 }) => {
   await openApp(page);
@@ -2997,13 +2997,43 @@ test('7振動で表示のまま別のファイルを再生すると新しい測�
   });
   await expect(page.locator('#phase-detail')).toContainText('F=5.0');
   await expect(page.locator('#phase-detail')).not.toContainText('7振動で再計算');
-  await expect(page.getByLabel('7振動で表示', { exact: true })).toHaveCount(0);
+  await expect(checkbox).toBeVisible();
+  await expect(checkbox).toBeEnabled();
+  await expect(checkbox).not.toBeChecked();
+
+  const before = await page.locator('#graph').evaluate((el) => el.outerHTML);
+  await checkbox.click();
+  await expect(page.locator('#notice')).toContainText(
+    '7振動の並びが見つかりませんでした。元のグラフを表示しています。',
+  );
+  await expect(checkbox).not.toBeChecked();
+  await expect
+    .poll(async () => await page.locator('#graph').evaluate((el) => el.outerHTML))
+    .toBe(before);
 });
 
-test('02-early-stop.binを再生すると7振動チェックは出ない', async ({ page }) => {
+test('7振動で表示は起動直後は見えて無効、02-early-stop.binの再生後は有効になる', async ({
+  page,
+}) => {
   await openApp(page);
+  const checkbox = page.getByLabel('7振動で表示', { exact: true });
+  await expect(checkbox).toBeVisible();
+  await expect(checkbox).toBeDisabled();
+
   await replay(page, capture('02-early-stop.bin'));
   await expect(page.locator('#point-count')).toHaveText('336 / 3,000 打点');
-  await expect(page.getByLabel('7振動で表示', { exact: true })).toHaveCount(0);
+  await expect(checkbox).toBeVisible();
+  await expect(checkbox).toBeEnabled();
+  await expect(checkbox).not.toBeChecked();
+});
+
+test('再生中（Measuring）は7振動で表示が無効になる', async ({ page }) => {
+  await openApp(page);
+  await page.locator('input[type="file"]').setInputFiles(capture('05-f7-as-f8.bin'));
+  const checkbox = page.getByLabel('7振動で表示', { exact: true });
+  await expect(page.locator('#phase-detail')).toContainText('3,000打点で自動的に終わります。');
+  await expect(checkbox).toBeDisabled();
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(checkbox).toBeEnabled();
 });
 

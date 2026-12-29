@@ -1103,34 +1103,71 @@ suite =
                 in
                 Expect.equal ( [ "pi-recover-gone" ], [] )
                     ( errored.errors, reconnected.errors )
-        , Test.test "7振動チェックは行があり F=8.0 で Measuring 以外なら出る" <|
+        , Test.test "7振動チェックは行があり Measuring 以外なら条件文によらず使える" <|
             \_ ->
                 let
-                    ended =
-                        withPhaseRows (Ended Completed) sevenRows sevenCondition startModel
+                    conditions =
+                        [ sevenCondition
+                        , "No.00/00_00:10:28_+27C3  F=6.0"
+                        , ""
+                        ]
 
-                    armedModel =
-                        withPhaseRows Armed sevenRows sevenCondition startModel
-
-                    idle =
-                        withPhaseRows Idle sevenRows sevenCondition startModel
+                    models =
+                        List.concatMap
+                            (\condition ->
+                                [ withPhaseRows (Ended Completed) sevenRows condition startModel
+                                , withPhaseRows Armed sevenRows condition startModel
+                                , withPhaseRows Idle sevenRows condition startModel
+                                ]
+                            )
+                            conditions
                 in
-                Expect.equal [ True, True, True ]
-                    (List.map Main.canToggleSevenBeat [ ended, armedModel, idle ])
-        , Test.test "Measuring・行なし・F=6.0・条件が空ではチェックが出ず、切り替えても変わらない" <|
+                Expect.equal (List.repeat (List.length models) True)
+                    (List.map Main.canToggleSevenBeat models)
+        , Test.test "F=6.0 と条件が空でも7振動に切り替えられる" <|
+            \_ ->
+                let
+                    check condition =
+                        let
+                            before =
+                                withPhaseRows (Ended Completed) sevenRows condition startModel
+
+                            after =
+                                step ToggleSevenBeat before
+
+                            converted =
+                                SevenBeat.convert before.measurement.rows
+
+                            graph =
+                                Main.graphMeasurement after
+                        in
+                        Expect.all
+                            [ \_ -> Expect.equal True (after.sevenBeat /= Nothing)
+                            , \_ -> Expect.equal converted after.sevenBeat
+                            , \_ -> Expect.equal (Maybe.withDefault Array.empty converted) graph.rows
+                            , \_ -> Expect.equal (condition ++ " → 7振動で再計算") graph.condition
+                            , \_ -> Expect.equal before.measurement after.measurement
+                            ]
+                            ()
+                in
+                Expect.all
+                    [ \_ -> check "No.00/00_00:10:28_+27C3  F=6.0"
+                    , \_ -> check ""
+                    ]
+                    ()
+        , Test.test "Measuring と行なしでは切り替えられず、ToggleSevenBeat を送っても変わらない" <|
             \_ ->
                 let
                     models =
                         [ withPhaseRows Measuring sevenRows sevenCondition startModel
                         , withPhaseRows (Ended Completed) Array.empty sevenCondition startModel
-                        , withPhaseRows (Ended Completed) sevenRows "No.00/00_00:10:28_+27C3  F=6.0" startModel
-                        , withPhaseRows (Ended Completed) sevenRows "" startModel
+                        , withPhaseRows (Ended Completed) Array.empty "" startModel
                         ]
 
                     after =
                         List.map (step ToggleSevenBeat) models
                 in
-                Expect.equal ( [ False, False, False, False ], models )
+                Expect.equal ( [ False, False, False ], models )
                     ( List.map Main.canToggleSevenBeat models, after )
         , Test.test "7振動の行で切り替えると graphMeasurement が変換後になり measurement は変わらない" <|
             \_ ->
