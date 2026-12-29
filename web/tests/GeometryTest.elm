@@ -15,15 +15,15 @@ suite : Test
 suite =
     Test.describe "Geometry"
         [ Test.test "縦向きの幅" <|
-            \_ -> Expect.equal 448 (Geometry.graphWidth Vertical 1.0)
+            \_ -> Expect.equal 448 (Geometry.graphWidth Vertical 1.0 3000)
         , Test.test "横向きの高さ" <|
-            \_ -> Expect.equal 496 (Geometry.graphHeight Horizontal 1.0)
+            \_ -> Expect.equal 496 (Geometry.graphHeight Horizontal 1.0 3000)
         , Test.test "横向きの幅と縦向きの高さ" <|
             \_ ->
                 Expect.equal ( 3084, 3076 )
-                    ( Geometry.graphWidth Horizontal 1.0, Geometry.graphHeight Vertical 1.0 )
+                    ( Geometry.graphWidth Horizontal 1.0 3000, Geometry.graphHeight Vertical 1.0 3000 )
         , Test.test "倍率0.5で短軸が半分" <|
-            \_ -> Expect.equal 256 (Geometry.graphWidth Vertical 0.5)
+            \_ -> Expect.equal 256 (Geometry.graphWidth Vertical 0.5 3000)
         , Test.test "列0の0x80は (beat 0, column 0)" <|
             \_ ->
                 Geometry.rowPoints 0 (bytesWith 0 0x80)
@@ -55,8 +55,8 @@ suite =
                     ( ( Geometry.toScreen Vertical 1.0 { beat = 0, column = 0 }
                       , Geometry.toScreen Vertical 1.0 { beat = 0, column = 384 }
                       )
-                    , ( Geometry.fromScreen Vertical 1.0 416 48
-                      , Geometry.fromScreen Vertical 1.0 32 48
+                    , ( Geometry.fromScreen Vertical 1.0 3000 416 48
+                      , Geometry.fromScreen Vertical 1.0 3000 32 48
                       )
                     )
         , Test.test "両表示・全倍率で座標変換と逆変換が元に戻り日差が変わらない" <|
@@ -76,7 +76,7 @@ suite =
                                     ( x, y ) =
                                         Geometry.toScreen o s p
                                 in
-                                Geometry.fromScreen o s x y
+                                Geometry.fromScreen o s 3000 x y
                         in
                         List.map roundTrip points
                             |> List.map2
@@ -101,7 +101,7 @@ suite =
                             ( bx, by ) =
                                 Geometry.toScreen o s b
                         in
-                        abs (Geometry.rate a b - Geometry.rate (Geometry.fromScreen o s ax ay) (Geometry.fromScreen o s bx by)) < 1.0e-6
+                        abs (Geometry.rate a b - Geometry.rate (Geometry.fromScreen o s 3000 ax ay) (Geometry.fromScreen o s 3000 bx by)) < 1.0e-6
                 in
                 Expect.equal True
                     (List.all
@@ -120,14 +120,65 @@ suite =
                     )
                     ( List.filter
                         (\( v, _ ) -> v == 60 || v == 20 || v == 8)
-                        Geometry.sideTicks
-                    , List.length Geometry.sideTicks
+                        (Geometry.sideTicks 3000)
+                    , List.length (Geometry.sideTicks 3000)
                     )
         , Test.test "終端の目盛り位置と符号" <|
             \_ ->
                 Expect.equal
                     [ ( 0, 192 ), ( 1, 167 ), ( -1, 217 ), ( 7, 17 ), ( -7, 367 ) ]
-                    (List.filter (\( v, _ ) -> v == 0 || v == 1 || v == -1 || v == 7 || v == -7) Geometry.endTicks)
+                    (List.filter (\( v, _ ) -> v == 0 || v == 1 || v == -1 || v == 7 || v == -7) (Geometry.endTicks 3000))
+        , Test.test "L=2625の側面目盛りは±8がなく±9がある" <|
+            \_ ->
+                let
+                    ticks =
+                        Geometry.sideTicks 2625
+                in
+                Expect.equal ( False, True, 20 )
+                    ( List.any (\( v, _ ) -> v == 8) ticks
+                    , List.any (\( v, beat ) -> v == 9 && beat == 2400) ticks
+                    , List.length ticks
+                    )
+        , Test.test "L=2625の終端目盛りは 192 ∓ 21.875 × 値" <|
+            \_ ->
+                let
+                    expected =
+                        List.concatMap
+                            (\v ->
+                                if v == 0 then
+                                    [ ( 0, 192 ) ]
+
+                                else
+                                    [ ( v, 192 - 21.875 * toFloat v )
+                                    , ( -v, 192 + 21.875 * toFloat v )
+                                    ]
+                            )
+                            (List.range 0 7)
+                in
+                Expect.equal expected (Geometry.endTicks 2625)
+        , Test.test "L=2625で横の幅と縦の高さが375小さくなる" <|
+            \_ ->
+                Expect.equal ( ( 3084 - 375, 3076 - 375 ), ( 448, 496 ) )
+                    ( ( Geometry.graphWidth Horizontal 1.0 2625
+                      , Geometry.graphHeight Vertical 1.0 2625
+                      )
+                    , ( Geometry.graphWidth Vertical 1.0 2625
+                      , Geometry.graphHeight Horizontal 1.0 2625
+                      )
+                    )
+        , Test.test "L=2625で fromScreen と clampPoint の拍は2625で止まる" <|
+            \_ ->
+                Expect.equal
+                    ( ( { beat = 2625, column = 384 }, { beat = 0, column = 0 } )
+                    , { beat = 2625, column = 0 }
+                    , 2625
+                    )
+                    ( ( Geometry.clampPoint 2625 { beat = 3000, column = 500 }
+                      , Geometry.clampPoint 2625 { beat = -10, column = -10 }
+                      )
+                    , Geometry.fromScreen Horizontal 1.0 2625 (56 + 3000) (48 + 32)
+                    , (Geometry.fromScreen Vertical 1.0 2625 32 (48 + 3000)).beat
+                    )
         , Test.test "縮小時は短軸方向の幅を最小幅まで広げ、1倍では変えない" <|
             \_ ->
                 let

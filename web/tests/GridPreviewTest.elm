@@ -59,6 +59,7 @@ measurement phase rows =
     , rows = Array.fromList rows
     , condition = ""
     , warnings = []
+    , beats = 3000
     }
 
 

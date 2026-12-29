@@ -204,7 +204,7 @@ viewModel m =
         previewLine =
             case m.dragState of
                 Creating { start, current } ->
-                    RateLine.create 0 m.settings.orientation m.settings.scale start current
+                    RateLine.create 0 m.settings.orientation m.settings.scale (graphMeasurement m).beats start current
 
                 _ ->
                     Nothing
@@ -530,7 +530,7 @@ update msg model =
                                     line.end
 
                             moved =
-                                RateLine.moveByKey model.settings.orientation key shift endpoint
+                                RateLine.moveByKey model.settings.orientation (graphMeasurement model).beats key shift endpoint
                         in
                         if isStart then
                             { line | start = moved }
@@ -886,6 +886,7 @@ graphMeasurement model =
             { m
                 | rows = rows
                 , condition = m.condition ++ " → 7振動で再計算"
+                , beats = 2625
             }
 
         Nothing ->
@@ -1513,14 +1514,18 @@ startReplay bytes model =
 
 pointerDown : Float -> Float -> Model -> ( Model, Cmd Msg )
 pointerDown x y model =
-    case RateLine.nearestHandle model.settings.orientation model.settings.scale x y model.rateLines of
+    let
+        beats =
+            (graphMeasurement model).beats
+    in
+    case RateLine.nearestHandle model.settings.orientation model.settings.scale beats x y model.rateLines of
         Just handle ->
             ( { model | dragState = MovingHandle handle, selectedRateLineId = Just handle.id }, Cmd.none )
 
         Nothing ->
             let
                 p =
-                    Geometry.fromScreen model.settings.orientation model.settings.scale x y
+                    Geometry.fromScreen model.settings.orientation model.settings.scale beats x y
             in
             ( { model | dragState = Creating { start = p, current = p } }, Cmd.none )
 
@@ -1528,8 +1533,11 @@ pointerDown x y model =
 pointerMove : Float -> Float -> Model -> ( Model, Cmd Msg )
 pointerMove x y model =
     let
+        beats =
+            (graphMeasurement model).beats
+
         p =
-            Geometry.fromScreen model.settings.orientation model.settings.scale x y
+            Geometry.fromScreen model.settings.orientation model.settings.scale beats x y
     in
     case model.dragState of
         Creating { start } ->
@@ -1538,12 +1546,12 @@ pointerMove x y model =
         MovingHandle st ->
             let
                 newPoint =
-                    Geometry.clampPoint
+                    Geometry.clampPoint beats
                         { beat = p.beat + st.offsetBeat
                         , column = p.column + st.offsetColumn
                         }
             in
-            ( { model | rateLines = RateLine.updateHandle st.id st.isStart newPoint model.rateLines }
+            ( { model | rateLines = RateLine.updateHandle beats st.id st.isStart newPoint model.rateLines }
             , Cmd.none
             )
 
@@ -1553,9 +1561,13 @@ pointerMove x y model =
 
 pointerUp : Model -> ( Model, Cmd Msg )
 pointerUp model =
+    let
+        beats =
+            (graphMeasurement model).beats
+    in
     case model.dragState of
         Creating { start, current } ->
-            case RateLine.create model.nextRateLineId model.settings.orientation model.settings.scale start current of
+            case RateLine.create model.nextRateLineId model.settings.orientation model.settings.scale beats start current of
                 Just line ->
                     ( { model
                         | rateLines = model.rateLines ++ [ line ]

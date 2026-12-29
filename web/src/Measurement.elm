@@ -31,6 +31,7 @@ initial =
     , rows = Array.empty
     , condition = ""
     , warnings = []
+    , beats = 3000
     }
 
 
@@ -70,6 +71,7 @@ applyEvent event m =
                             [ makeRow index bytes ]
                     , condition = ""
                     , warnings = []
+                    , beats = 3000
                     }
 
                 Measuring ->

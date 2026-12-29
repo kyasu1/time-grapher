@@ -19,14 +19,14 @@ type alias Handle =
     }
 
 
-create : Int -> Orientation -> Float -> Point -> Point -> Maybe RateLine
-create id orientation scale start end =
+create : Int -> Orientation -> Float -> Float -> Point -> Point -> Maybe RateLine
+create id orientation scale beats start end =
     let
         s =
-            Geometry.clampPoint start
+            Geometry.clampPoint beats start
 
         e =
-            Geometry.clampPoint end
+            Geometry.clampPoint beats end
 
         ( sx, sy ) =
             Geometry.toScreen orientation scale s
@@ -41,11 +41,11 @@ create id orientation scale start end =
         Just { id = id, start = s, end = e }
 
 
-nearestHandle : Orientation -> Float -> Float -> Float -> List RateLine -> Maybe Handle
-nearestHandle orientation scale screenX screenY lines =
+nearestHandle : Orientation -> Float -> Float -> Float -> Float -> List RateLine -> Maybe Handle
+nearestHandle orientation scale beats screenX screenY lines =
     let
         pointer =
-            Geometry.fromScreen orientation scale screenX screenY
+            Geometry.fromScreen orientation scale beats screenX screenY
 
         candidate line isStart handlePoint handleX handleY =
             let
@@ -112,11 +112,11 @@ nearestHandle orientation scale screenX screenY lines =
         |> Maybe.map .handle
 
 
-updateHandle : Int -> Bool -> Point -> List RateLine -> List RateLine
-updateHandle id isStart newPoint lines =
+updateHandle : Float -> Int -> Bool -> Point -> List RateLine -> List RateLine
+updateHandle beats id isStart newPoint lines =
     let
         p =
-            Geometry.clampPoint newPoint
+            Geometry.clampPoint beats newPoint
     in
     List.map
         (\line ->
@@ -133,8 +133,8 @@ updateHandle id isStart newPoint lines =
         lines
 
 
-moveByKey : Orientation -> String -> Bool -> Point -> Point
-moveByKey orientation key shift point =
+moveByKey : Orientation -> Float -> String -> Bool -> Point -> Point
+moveByKey orientation beats key shift point =
     let
         step =
             if shift then
@@ -172,7 +172,7 @@ moveByKey orientation key shift point =
                 _ ->
                     ( 0, 0 )
     in
-    Geometry.clampPoint
+    Geometry.clampPoint beats
         { beat = point.beat + Tuple.first delta
         , column = point.column + Tuple.second delta
         }

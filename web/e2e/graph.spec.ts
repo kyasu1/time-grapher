@@ -2587,6 +2587,276 @@ test('7振動で表示のPNGはオフのときと内容が違う', async ({ page
   expect(on.equals(off)).toBe(false);
 });
 
+test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目盛りと終端の数字が正しい', async ({
+  page,
+}) => {
+  await openApp(page);
+  await replay(page, capture('05-f7-as-f8.bin'));
+  const checkbox = page.getByLabel('7振動で表示', { exact: true });
+  await checkbox.check();
+  await expect(page.locator('#phase-detail')).toContainText('→ 7振動で再計算');
+
+  const digitSequence = ['7', '6', '5', '4', '3', '2', '1', '0', '1', '2', '3', '4', '5', '6', '7'];
+  const transformFor = (orientation: 'horizontal' | 'vertical', scale: number) =>
+    orientation === 'horizontal'
+      ? `matrix(0 ${scale} 1 0 56 80)`
+      : `matrix(${-scale} 0 0 1 ${32 + 384 * scale} 48)`;
+
+  for (const orientation of ['horizontal', 'vertical'] as const) {
+    for (const scale of [1, 0.7, 0.5]) {
+      await page
+        .getByLabel(orientation === 'horizontal' ? '横' : '縦', { exact: true })
+        .check();
+      await page.getByLabel(scale === 1 ? '100' : scale === 0.7 ? '70' : '50', { exact: true }).check();
+      await expect
+        .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+        .toBe(transformFor(orientation, scale));
+
+      const info = await page.evaluate(
+        ({ orientation, scale }) => {
+          const svg = document.getElementById('graph') as unknown as SVGSVGElement;
+          const endLines = Array.from(svg.querySelectorAll('line[data-end-tick="true"]')).map(
+            (l) => ({
+              x1: Number(l.getAttribute('x1')),
+              y1: Number(l.getAttribute('y1')),
+              x2: Number(l.getAttribute('x2')),
+              y2: Number(l.getAttribute('y2')),
+            }),
+          );
+          const labels = Array.from(svg.querySelectorAll('[data-end-label="true"]')).map((el) => {
+            const r = el.getBoundingClientRect();
+            return {
+              text: (el.textContent ?? '').trim(),
+              left: r.left,
+              right: r.right,
+              top: r.top,
+              bottom: r.bottom,
+              cx: r.left + r.width / 2,
+              cy: r.top + r.height / 2,
+            };
+          });
+          const sorted = labels.slice().sort((a, b) =>
+            orientation === 'horizontal' ? a.cy - b.cy : a.cx - b.cx,
+          );
+          const svgRect = svg.getBoundingClientRect();
+          const labelOverlaps: string[] = [];
+          for (let i = 1; i < sorted.length; i++) {
+            const prev = sorted[i - 1];
+            const cur = sorted[i];
+            const gap =
+              orientation === 'horizontal' ? cur.top - prev.bottom : cur.left - prev.right;
+            if (gap < -0.01) labelOverlaps.push(`${prev.text}/${cur.text}:${gap}`);
+          }
+          const clipped = sorted
+            .filter(
+              (l) =>
+                l.left < svgRect.left - 0.5 ||
+                l.right > svgRect.right + 0.5 ||
+                l.top < svgRect.top - 0.5 ||
+                l.bottom > svgRect.bottom + 0.5,
+            )
+            .map((l) => l.text);
+          const texts = Array.from(svg.querySelectorAll('text')).map((t) =>
+            (t.textContent ?? '').trim(),
+          );
+          return {
+            width: Number(svg.getAttribute('width')),
+            height: Number(svg.getAttribute('height')),
+            lineCount: endLines.length,
+            firstLine: endLines[0],
+            labelCount: labels.length,
+            labelTexts: sorted.map((l) => l.text),
+            spacing:
+              sorted.length > 1
+                ? orientation === 'horizontal'
+                  ? sorted[1].cy - sorted[0].cy
+                  : sorted[1].cx - sorted[0].cx
+                : null,
+            labelOverlaps,
+            clipped,
+            polygonCount: svg.querySelectorAll('polygon').length,
+            hasPlus8: texts.includes('+8'),
+            hasMinus8: texts.includes('-8'),
+            hasPlus9: texts.includes('+9'),
+            hasMinus9: texts.includes('-9'),
+          };
+        },
+        { orientation, scale },
+      );
+
+      const tag = `${orientation} ${scale}`;
+      expect(info.width, `${tag} width`).toBeCloseTo(
+        orientation === 'horizontal' ? 56 + 2625 + 28 : 384 * scale + 64,
+        5,
+      );
+      expect(info.height, `${tag} height`).toBeCloseTo(
+        orientation === 'horizontal' ? 48 + 32 + 384 * scale + 32 : 48 + 2625 + 28,
+        5,
+      );
+      expect(info.lineCount, `${tag} end lines`).toBe(15);
+      expect(info.labelCount, `${tag} end labels`).toBe(15);
+      expect(info.labelTexts, `${tag} end label texts`).toEqual(digitSequence);
+      expect(info.polygonCount, `${tag} side markers`).toBe(40);
+      expect(info.hasPlus8 || info.hasMinus8, `${tag} ±8`).toBe(false);
+      expect(info.hasPlus9 && info.hasMinus9, `${tag} ±9`).toBe(true);
+      expect(info.labelOverlaps, `${tag} label overlaps`).toEqual([]);
+      expect(info.clipped, `${tag} clipped labels`).toEqual([]);
+      expect(info.spacing, `${tag} label spacing`).toBeCloseTo(21.875 * scale, 1);
+      if (orientation === 'horizontal') {
+        expect(Math.abs(info.firstLine.x1 - (56 + 2625)), `${tag} end x1`).toBeLessThan(0.01);
+        expect(Math.abs(info.firstLine.x2 - (56 + 2625 + 6)), `${tag} end x2`).toBeLessThan(0.01);
+        expect(Math.abs(info.firstLine.y1 - (80 + 192 * scale)), `${tag} end y1`).toBeLessThan(0.01);
+      } else {
+        expect(Math.abs(info.firstLine.y1 - (48 + 2625)), `${tag} end y1`).toBeLessThan(0.01);
+        expect(Math.abs(info.firstLine.y2 - (48 + 2625 + 6)), `${tag} end y2`).toBeLessThan(0.01);
+        expect(Math.abs(info.firstLine.x1 - (32 + 192 * scale)), `${tag} end x1`).toBeLessThan(0.01);
+      }
+      if (orientation === 'horizontal' && scale === 0.5) {
+        expect(info.spacing).toBeCloseTo(10.9375, 3);
+      }
+
+      const overlaps = await measureOverlaps(page, '#graph', false);
+      expect(overlaps.missing, tag).toBeFalsy();
+      expect(overlaps.overlaps, `${tag} overlaps`).toEqual([]);
+      expect(
+        overlaps.clipped.filter((label) => digitSequence.includes(label)),
+        `${tag} clipped`,
+      ).toEqual([]);
+    }
+
+    await expect
+      .poll(async () => Number(await page.locator('#export-graph').getAttribute('width')))
+      .toBe(orientation === 'horizontal' ? 2709 : 448);
+    const exportedInfo = await page.evaluate((o) => {
+      const svg = document.getElementById('export-graph') as unknown as SVGSVGElement;
+      const lines = Array.from(svg.querySelectorAll('line[data-end-tick="true"]')).map((l) => ({
+        x1: Number(l.getAttribute('x1')),
+        y1: Number(l.getAttribute('y1')),
+        x2: Number(l.getAttribute('x2')),
+        y2: Number(l.getAttribute('y2')),
+      }));
+      const labels = Array.from(svg.querySelectorAll('[data-end-label="true"]')).map((el) => ({
+        text: (el.textContent ?? '').trim(),
+        x: Number(el.getAttribute('x')),
+        y: Number(el.getAttribute('y')),
+      }));
+      const sorted = labels.slice().sort((a, b) => (o === 'horizontal' ? a.y - b.y : a.x - b.x));
+      const texts = Array.from(svg.querySelectorAll('text')).map((t) =>
+        (t.textContent ?? '').trim(),
+      );
+      return {
+        width: Number(svg.getAttribute('width')),
+        height: Number(svg.getAttribute('height')),
+        lineCount: lines.length,
+        firstLine: lines[0],
+        labelCount: labels.length,
+        labelTexts: sorted.map((l) => l.text),
+        spacing:
+          sorted.length > 1
+            ? o === 'horizontal'
+              ? sorted[1].y - sorted[0].y
+              : sorted[1].x - sorted[0].x
+            : null,
+        polygonCount: svg.querySelectorAll('polygon').length,
+        hasPlus8: texts.includes('+8'),
+        hasMinus8: texts.includes('-8'),
+      };
+    }, orientation);
+    expect(exportedInfo.width, `${orientation} export width`).toBe(
+      orientation === 'horizontal' ? 2709 : 448,
+    );
+    expect(exportedInfo.height, `${orientation} export height`).toBe(
+      orientation === 'horizontal' ? 496 : 2701,
+    );
+    expect(exportedInfo.lineCount, `${orientation} export end lines`).toBe(15);
+    expect(exportedInfo.labelCount, `${orientation} export end labels`).toBe(15);
+    expect(exportedInfo.labelTexts, `${orientation} export labels`).toEqual(digitSequence);
+    expect(exportedInfo.spacing, `${orientation} export spacing`).toBeCloseTo(21.875, 2);
+    expect(exportedInfo.polygonCount, `${orientation} export markers`).toBe(40);
+    expect(exportedInfo.hasPlus8 || exportedInfo.hasMinus8, `${orientation} export ±8`).toBe(false);
+    if (orientation === 'horizontal') {
+      expect(Math.abs(exportedInfo.firstLine.x1 - 2681)).toBeLessThan(0.01);
+      expect(Math.abs(exportedInfo.firstLine.y1 - 272)).toBeLessThan(0.01);
+    } else {
+      expect(Math.abs(exportedInfo.firstLine.y1 - 2673)).toBeLessThan(0.01);
+      expect(Math.abs(exportedInfo.firstLine.x1 - 224)).toBeLessThan(0.01);
+    }
+    const exportedOverlaps = await measureOverlaps(page, '#export-graph', true);
+    expect(exportedOverlaps.missing, `${orientation} export`).toBeFalsy();
+    expect(exportedOverlaps.overlaps, `${orientation} export overlaps`).toEqual([]);
+    expect(
+      exportedOverlaps.clipped.filter((label) => digitSequence.includes(label)),
+      `${orientation} export clipped`,
+    ).toEqual([]);
+
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('#print-graph')).toBeVisible();
+    const printInfo = await page.evaluate((o) => {
+      const svg = document.getElementById('print-graph') as unknown as SVGSVGElement;
+      const lines = Array.from(svg.querySelectorAll('line[data-end-tick="true"]')).map((l) => ({
+        x1: Number(l.getAttribute('x1')),
+        y1: Number(l.getAttribute('y1')),
+        x2: Number(l.getAttribute('x2')),
+        y2: Number(l.getAttribute('y2')),
+      }));
+      const labels = Array.from(svg.querySelectorAll('[data-end-label="true"]'));
+      const texts = Array.from(svg.querySelectorAll('[data-print-kind="side"]')).map((t) =>
+        (t.textContent ?? '').trim(),
+      );
+      return {
+        width: svg.getAttribute('width'),
+        height: svg.getAttribute('height'),
+        lineCount: lines.length,
+        firstLine: lines[0],
+        spacing: o === 'horizontal' ? Math.abs(lines[1].y1 - lines[0].y1) : Math.abs(lines[1].x1 - lines[0].x1),
+        labelCount: labels.length,
+        polygonCount: svg.querySelectorAll('polygon').length,
+        sideHas8: texts.includes('+8') || texts.includes('-8'),
+        sideHas9: texts.includes('+9') && texts.includes('-9'),
+      };
+    }, orientation);
+    expect(printInfo.lineCount, `${orientation} print end lines`).toBe(15);
+    expect(printInfo.labelCount, `${orientation} print end labels`).toBe(15);
+    expect(printInfo.polygonCount, `${orientation} print markers`).toBe(40);
+    expect(printInfo.sideHas8, `${orientation} print ±8`).toBe(false);
+    expect(printInfo.sideHas9, `${orientation} print ±9`).toBe(true);
+    if (orientation === 'horizontal') {
+      expect(printInfo.width).toBe('277mm');
+      expect(Math.abs(printInfo.firstLine.x1 - 268)).toBeLessThan(0.01);
+      expect(Math.abs(printInfo.firstLine.x2 - 269.8)).toBeLessThan(0.01);
+      expect(printInfo.spacing, 'horizontal print spacing').toBeCloseTo(
+        21.875 * (256 / 2625),
+        3,
+      );
+    } else {
+      expect(printInfo.height).toBe('270mm');
+      expect(Math.abs(printInfo.firstLine.y1 - 260)).toBeLessThan(0.01);
+      expect(Math.abs(printInfo.firstLine.y2 - 261.8)).toBeLessThan(0.01);
+      expect(printInfo.spacing, 'vertical print spacing').toBeCloseTo(
+        21.875 * (246 / 2625),
+        3,
+      );
+    }
+    const printedOverlaps = await measureOverlaps(page, '#print-graph', false);
+    expect(printedOverlaps.missing, `${orientation} print`).toBeFalsy();
+    expect(printedOverlaps.overlaps, `${orientation} print overlaps`).toEqual([]);
+    expect(
+      printedOverlaps.clipped.filter((label) => digitSequence.includes(label)),
+      `${orientation} print clipped`,
+    ).toEqual([]);
+    await page.emulateMedia({ media: 'screen' });
+  }
+
+  await page.getByLabel('横', { exact: true }).check();
+  await page.getByLabel('100', { exact: true }).check();
+  await expect
+    .poll(async () => page.locator('#graph g[transform]').first().getAttribute('transform'))
+    .toBe(transformFor('horizontal', 1));
+  const png = await savePngBytes(page, 'seven-on.png');
+  expect(png.readUInt32BE(16), 'PNG width').toBe(2709);
+  expect(png.readUInt32BE(20), 'PNG height').toBe(496);
+});
+
 test('7振動で表示のまま生データを保存すると元のファイルと一致する', async ({ page }) => {
   await installFakeSerial(page);
   await openApp(page);

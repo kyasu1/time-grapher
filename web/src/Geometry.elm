@@ -2,7 +2,6 @@ module Geometry exposing
     ( side
     , head
     , tail
-    , maxBeat
     , maxColumn
     , graphWidth
     , graphHeight
@@ -38,31 +37,26 @@ tail =
     28
 
 
-maxBeat : Float
-maxBeat =
-    3000
-
-
 maxColumn : Float
 maxColumn =
     384
 
 
-graphWidth : Orientation -> Float -> Float
-graphWidth o s =
+graphWidth : Orientation -> Float -> Float -> Float
+graphWidth o s beats =
     case o of
         Vertical ->
             384 * s + 64
 
         Horizontal ->
-            56 + 3000 + tail
+            56 + beats + tail
 
 
-graphHeight : Orientation -> Float -> Float
-graphHeight o s =
+graphHeight : Orientation -> Float -> Float -> Float
+graphHeight o s beats =
     case o of
         Vertical ->
-            head + 3000 + tail
+            head + beats + tail
 
         Horizontal ->
             head + side + 384 * s + 32
@@ -78,17 +72,17 @@ toScreen o s p =
             ( 56 + p.beat, head + side + p.column * s )
 
 
-fromScreen : Orientation -> Float -> Float -> Float -> Point
-fromScreen o s x y =
+fromScreen : Orientation -> Float -> Float -> Float -> Float -> Point
+fromScreen o s beats x y =
     case o of
         Vertical ->
-            clampPoint
+            clampPoint beats
                 { beat = y - head
                 , column = maxColumn - (x - side) / s
                 }
 
         Horizontal ->
-            clampPoint
+            clampPoint beats
                 { beat = x - 56
                 , column = (y - head - side) / s
                 }
@@ -148,33 +142,38 @@ formatOneDecimal x =
     sign ++ String.fromInt (scaled // 10) ++ "." ++ String.fromInt (modBy 10 scaled)
 
 
-clampPoint : Point -> Point
-clampPoint p =
-    { beat = clamp 0 maxBeat p.beat
+clampPoint : Float -> Point -> Point
+clampPoint beats p =
+    { beat = clamp 0 beats p.beat
     , column = clamp 0 maxColumn p.column
     }
 
 
 {-| 側面目盛り: (値, beat位置)。正側は column 0 外側、負側は column 384 外側。 -}
-sideTicks : List ( Int, Float )
-sideTicks =
+sideTicks : Float -> List ( Int, Float )
+sideTicks beats =
     let
         values =
             [ 60, 55, 50, 45, 40, 35, 30, 25, 20 ] ++ (List.range 8 19 |> List.reverse)
     in
     List.map (\v -> ( v, 21600 / toFloat v )) values
+        |> List.filter (\( _, beat ) -> beat <= beats)
 
 
 {-| 終端目盛り: (値, column位置)。0 は黒、それ以外は正=赤・負=青。 -}
-endTicks : List ( Int, Float )
-endTicks =
+endTicks : Float -> List ( Int, Float )
+endTicks beats =
+    let
+        spacing =
+            beats / 120
+    in
     List.concatMap
         (\v ->
             if v == 0 then
                 [ ( 0, 192 ) ]
 
             else
-                [ ( v, 192 - 25 * toFloat v ), ( -v, 192 + 25 * toFloat v ) ]
+                [ ( v, 192 - spacing * toFloat v ), ( -v, 192 + spacing * toFloat v ) ]
         )
         (List.range 0 7)
 

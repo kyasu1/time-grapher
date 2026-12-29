@@ -391,11 +391,14 @@ buildRows placed =
                 minBeat =
                     List.foldl (\p acc -> min p.beat acc) first.beat placed
 
-                maxBeat =
+                rawMaxBeat =
                     List.foldl (\p acc -> max (p.beat - minBeat) acc) 0 placed
 
+                maxBeat =
+                    min 2624 rawMaxBeat
+
                 rowCount =
-                    min 375 (maxBeat // 8 + 1)
+                    min 329 (maxBeat // 8 + 1)
 
                 chosen =
                     chooseByBeat placed minBeat
@@ -465,6 +468,7 @@ buildRow chosen startOffset rowIndex =
     let
         beats =
             List.range (rowIndex * 8) (rowIndex * 8 + 7)
+                |> List.filter (\beat -> beat < 2625)
 
         guideColumns beat =
             let

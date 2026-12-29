@@ -66,6 +66,7 @@ type alias Measurement =
     , rows : Array Row
     , condition : String
     , warnings : List Warning
+    , beats : Float
     }
 
 

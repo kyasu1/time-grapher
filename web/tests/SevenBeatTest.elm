@@ -306,7 +306,7 @@ convertTests =
             Just rows ->
                 let
                     maxBeat =
-                        Array.length rows * 8 - 1
+                        min 2624 (Array.length rows * 8 - 1)
 
                     beats =
                         List.range 0 maxBeat
@@ -329,6 +329,36 @@ convertTests =
                                     && (if four then bitAt row beat 192 else True)
                 in
                 Expect.equal (List.repeat (maxBeat + 1) True) (List.map checkRow beats)
+    , Test.test "2625拍目以降は点も罫線も描かず、329行を超えない" <| \_ ->
+        case converted of
+            Nothing ->
+                Expect.fail "変換されなかった"
+
+            Just rows ->
+                let
+                    len =
+                        Array.length rows
+
+                    lastRow =
+                        Array.get 328 rows
+
+                    anyMark row beat =
+                        List.any (\col -> bitAt row beat col) (List.range 0 383)
+                in
+                case lastRow of
+                    Nothing ->
+                        Expect.fail "329行目がない"
+
+                    Just row ->
+                        Expect.all
+                            [ \_ -> Expect.atMost 329 len
+                            , \_ -> Expect.equal 329 len
+                            , \_ -> Expect.equal True (anyMark row 2624)
+                            , \_ ->
+                                Expect.equal (List.repeat 7 False)
+                                    (List.map (anyMark row) (List.range 2625 2631))
+                            ]
+                            ()
     , Test.test "オメガ8800実データの変換後の線は中央から始まり、端の手前で終わる" <| \_ ->
         case SevenBeat.convert (rowsFromDots omegaDots) of
             Nothing ->
@@ -350,6 +380,29 @@ convertTests =
 
                     _ ->
                         Expect.fail "変換後の点がない"
+    , Test.test "オメガ8800実データの終端を終端目盛りで読むと -5.4 ± 0.4 秒/日" <| \_ ->
+        case SevenBeat.convert (rowsFromDots omegaDots) of
+            Nothing ->
+                Expect.fail "変換されなかった"
+
+            Just rows ->
+                let
+                    dots =
+                        SevenBeat.extractDots rows
+                in
+                case List.reverse dots |> List.head of
+                    Nothing ->
+                        Expect.fail "変換後の点がない"
+
+                    Just last ->
+                        let
+                            column =
+                                last.column + 12
+
+                            readRate =
+                                -120 * (column - 192) / 2625
+                        in
+                        Expect.within (Expect.Absolute 0.4) -5.4 readRate
     , Test.test "±60秒/日の7振動は、線が最初に端へ届くのが360拍前後になる" <| \_ ->
         let
             edgeBeat rate =

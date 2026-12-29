@@ -212,6 +212,7 @@ withPhaseRows phase rows condition model =
             , rows = rows
             , condition = condition
             , warnings = []
+            , beats = 3000
             }
     }
 
@@ -382,13 +383,13 @@ suite =
             \_ ->
                 Expect.equal ( True, False, False )
                     ( Main.showNoBeats
-                        { phase = Ended StoppedEarly, rows = Array.empty, condition = "F=0.0", warnings = [] }
+                        { phase = Ended StoppedEarly, rows = Array.empty, condition = "F=0.0", warnings = [], beats = 3000 }
                         False
                     , Main.showNoBeats
-                        { phase = Ended StoppedEarly, rows = Array.empty, condition = "F=5.0", warnings = [] }
+                        { phase = Ended StoppedEarly, rows = Array.empty, condition = "F=5.0", warnings = [], beats = 3000 }
                         False
                     , Main.showNoBeats
-                        { phase = Ended StoppedEarly, rows = Array.empty, condition = "F=0.0", warnings = [] }
+                        { phase = Ended StoppedEarly, rows = Array.empty, condition = "F=0.0", warnings = [], beats = 3000 }
                         True
                     )
         , Test.test "Armed中の警告は新測定に引き継がれる" <|
@@ -1354,4 +1355,71 @@ suite =
                     , \_ -> Expect.equal sevenCondition graph.condition
                     ]
                     ()
+        , Test.test "受信した測定は3000打点で、7振動表示のときだけ2625打点になる" <|
+            \_ ->
+                let
+                    base =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition startModel
+
+                    on =
+                        step ToggleSevenBeat base
+
+                    off =
+                        step ToggleSevenBeat on
+
+                    earlyBase =
+                        withPhaseRows (Ended StoppedEarly) sevenRows sevenCondition startModel
+
+                    earlyOn =
+                        step ToggleSevenBeat earlyBase
+                in
+                Expect.equal ( ( 3000, 2625 ), ( 3000, 2625 ) )
+                    ( ( base.measurement.beats, (Main.graphMeasurement on).beats )
+                    , ( (Main.graphMeasurement off).beats, (Main.graphMeasurement earlyOn).beats )
+                    )
+        , Test.test "7振動表示では測定線の作成・ドラッグ・キー操作の端が2625で止まる" <|
+            \_ ->
+                let
+                    base =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition startModel
+
+                    offLine =
+                        createLine 56 180 3066 180 base
+
+                    onBase =
+                        step ToggleSevenBeat base
+
+                    onLine =
+                        createLine 56 180 3066 180 onBase
+
+                    onLineId =
+                        List.head onLine.rateLines |> Maybe.map .id |> Maybe.withDefault 0
+
+                    dragged =
+                        onLine
+                            |> step (PointerDown 2681 180)
+                            |> step (PointerMove 2900 180)
+                            |> step PointerUp
+
+                    keyedRight =
+                        onLine
+                            |> step (SelectRateLine onLineId)
+                            |> step (RateLineKey onLineId False "ArrowRight" True)
+
+                    keyedLeft =
+                        keyedRight
+                            |> step (RateLineKey onLineId False "ArrowLeft" True)
+
+                    endBeat m =
+                        List.head m.rateLines |> Maybe.map .end |> Maybe.map .beat
+                in
+                Expect.equal
+                    ( ( Just 3000, Just 2625 )
+                    , ( Just 2625, Just 2625 )
+                    , ( Just 2625, Just 2615 )
+                    )
+                    ( ( endBeat offLine, endBeat onLine )
+                    , ( endBeat dragged, endBeat keyedRight )
+                    , ( endBeat keyedRight, endBeat keyedLeft )
+                    )
         ]

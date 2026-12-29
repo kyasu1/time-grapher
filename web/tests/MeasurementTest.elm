@@ -186,5 +186,16 @@ suite =
                     , Measurement.rowHasBeats frameOnly
                     , Measurement.rowHasBeats rowImage
                     )
+        , Test.test "受信した測定の用紙の長さは常に3000" <|
+            \_ ->
+                let
+                    ended =
+                        started 375
+                            |> Measurement.applyEvent (TextLine [])
+                in
+                Expect.equal ( ( 3000, 3000 ), ( 3000, 3000 ) )
+                    ( ( Measurement.initial.beats, (started 1).beats )
+                    , ( ended.beats, (Measurement.arm Measurement.initial).beats )
+                    )
         ]
 

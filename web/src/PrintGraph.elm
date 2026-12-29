@@ -96,11 +96,12 @@ type alias Layout =
     , plotWidth : Float
     , plotHeight : Float
     , unit : Float
+    , beats : Float
     }
 
 
-verticalLayout : Layout
-verticalLayout =
+verticalLayout : Float -> Layout
+verticalLayout beats =
     let
         width =
             62
@@ -118,7 +119,7 @@ verticalLayout =
             height - top - bottom
 
         unit =
-            plotHeight / 3000
+            plotHeight / beats
 
         plotWidth =
             384 * unit
@@ -134,11 +135,12 @@ verticalLayout =
     , plotWidth = plotWidth
     , plotHeight = plotHeight
     , unit = unit
+    , beats = beats
     }
 
 
-horizontalLayout : Layout
-horizontalLayout =
+horizontalLayout : Float -> Layout
+horizontalLayout beats =
     let
         width =
             277
@@ -150,10 +152,10 @@ horizontalLayout =
             9
 
         unit =
-            (width - left - right) / 3000
+            (width - left - right) / beats
 
         plotWidth =
-            3000 * unit
+            beats * unit
 
         plotHeight =
             384 * unit
@@ -175,24 +177,25 @@ horizontalLayout =
     , plotWidth = plotWidth
     , plotHeight = plotHeight
     , unit = unit
+    , beats = beats
     }
 
 
-layoutFor : Settings -> Layout
-layoutFor settings =
+layoutFor : Settings -> Float -> Layout
+layoutFor settings beats =
     case settings.orientation of
         Vertical ->
-            verticalLayout
+            verticalLayout beats
 
         Horizontal ->
-            horizontalLayout
+            horizontalLayout beats
 
 
 view : String -> Settings -> Measurement -> List RateLine -> Svg.Svg msg
 view title settings measurement lines =
     let
         layout =
-            layoutFor settings
+            layoutFor settings measurement.beats
     in
     Svg.svg
         [ A.id "print-graph"
@@ -389,7 +392,7 @@ sideTickMarkers layout =
             in
             [ positive, negative ]
         )
-        Geometry.sideTicks
+        (Geometry.sideTicks layout.beats)
 
 
 endTickMarkers : Layout -> List (Svg.Svg msg)
@@ -398,7 +401,7 @@ endTickMarkers layout =
         (\( value, column ) ->
             let
                 ( x, y ) =
-                    pointPos layout { beat = 3000, column = column }
+                    pointPos layout { beat = layout.beats, column = column }
 
                 color =
                     tickColor value
@@ -410,7 +413,7 @@ endTickMarkers layout =
                 Horizontal ->
                     printEndTickLine x y (x + endTriSize) y color
         )
-        Geometry.endTicks
+        (Geometry.endTicks layout.beats)
 
 
 printEndTickLine : Float -> Float -> Float -> Float -> String -> Svg.Svg msg
@@ -614,7 +617,7 @@ keptSideLabelsHorizontal layout =
                     else
                         ( kept, previous )
     in
-    List.foldl step ( [], Nothing ) Geometry.sideTicks
+    List.foldl step ( [], Nothing ) (Geometry.sideTicks layout.beats)
         |> Tuple.first
         |> List.reverse
 
@@ -645,7 +648,7 @@ keptSideLabelsVertical layout =
                     else
                         ( kept, previous )
     in
-    List.foldl step ( [], Nothing ) Geometry.sideTicks
+    List.foldl step ( [], Nothing ) (Geometry.sideTicks layout.beats)
         |> Tuple.first
         |> List.reverse
 
@@ -654,12 +657,12 @@ endTickLabels : Layout -> List (Svg.Svg msg)
 endTickLabels layout =
     case layout.orientation of
         Vertical ->
-            Geometry.endTicks
+            Geometry.endTicks layout.beats
                 |> List.map
                     (\( value, column ) ->
                         let
                             ( x, y ) =
-                                pointPos layout { beat = 3000, column = column }
+                                pointPos layout { beat = layout.beats, column = column }
 
                             fill =
                                 tickColor value
@@ -679,12 +682,12 @@ endTickLabels layout =
                     )
 
         Horizontal ->
-            Geometry.endTicks
+            Geometry.endTicks layout.beats
                 |> List.map
                     (\( value, column ) ->
                         let
                             ( x, y ) =
-                                pointPos layout { beat = 3000, column = column }
+                                pointPos layout { beat = layout.beats, column = column }
 
                             fill =
                                 tickColor value

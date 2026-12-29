@@ -120,18 +120,18 @@ view title settings m lines selectedId preview =
             settings.scale
 
         w =
-            Geometry.graphWidth o s
+            Geometry.graphWidth o s m.beats
 
         h =
-            Geometry.graphHeight o s
+            Geometry.graphHeight o s m.beats
 
         content =
             commonContentWithPreview o s settings.showTicks w h title m (gridPreviewLayer o s m)
                 ++ (if settings.showRateLines then
-                        List.map (\line -> rateLineInteractive o s (Just line.id == selectedId) line) lines
+                        List.map (\line -> rateLineInteractive o s m.beats (Just line.id == selectedId) line) lines
                             ++ (case preview of
                                     Just line ->
-                                        [ rateLineVisual o s line, rateLineLabel o s line ]
+                                        [ rateLineVisual o s line, rateLineLabel o s m.beats line ]
 
                                     Nothing ->
                                         []
@@ -164,15 +164,15 @@ exportView title settings m lines =
             exportSettings.scale
 
         w =
-            Geometry.graphWidth o s
+            Geometry.graphWidth o s m.beats
 
         h =
-            Geometry.graphHeight o s
+            Geometry.graphHeight o s m.beats
 
         content =
             commonContent o s exportSettings.showTicks w h title m
                 ++ (if exportSettings.showRateLines then
-                        List.map (rateLineExport o s) lines
+                        List.map (rateLineExport o s m.beats) lines
 
                     else
                         []
@@ -222,8 +222,8 @@ commonContentWithPreview o s showLabels w h title m preview =
         ]
         [ Svg.text m.condition ]
     ]
-        ++ tickMarkers o s
-        ++ (if showLabels then tickLabels o s else [])
+        ++ tickMarkers o s m.beats
+        ++ (if showLabels then tickLabels o s m.beats else [])
         ++ preview
         ++ [ pointsLayer o s m ]
 
@@ -275,18 +275,18 @@ previewColor =
     "#b4bfc9"
 
 
-tickMarkers : Orientation -> Float -> List (Svg.Svg msg)
-tickMarkers o s =
-    sideTickMarkers o s ++ endTickMarkers o s
+tickMarkers : Orientation -> Float -> Float -> List (Svg.Svg msg)
+tickMarkers o s beats =
+    sideTickMarkers o s beats ++ endTickMarkers o s beats
 
 
-tickLabels : Orientation -> Float -> List (Svg.Svg msg)
-tickLabels o s =
-    axisLabels o s ++ sideTickLabels o s ++ endTickLabels o s ++ endSymbols o s
+tickLabels : Orientation -> Float -> Float -> List (Svg.Svg msg)
+tickLabels o s beats =
+    axisLabels o s beats ++ sideTickLabels o s beats ++ endTickLabels o s beats ++ endSymbols o s beats
 
 
-axisLabels : Orientation -> Float -> List (Svg.Svg msg)
-axisLabels o s =
+axisLabels : Orientation -> Float -> Float -> List (Svg.Svg msg)
+axisLabels o s beats =
     case o of
         Horizontal ->
             [ Svg.text_
@@ -314,7 +314,7 @@ axisLabels o s =
         Vertical ->
             let
                 w =
-                    Geometry.graphWidth o s
+                    Geometry.graphWidth o s beats
             in
             [ Svg.text_
                 [ A.x (String.fromFloat (w - Geometry.side / 2))
@@ -353,8 +353,8 @@ triangle points fill =
         []
 
 
-sideTickMarkers : Orientation -> Float -> List (Svg.Svg msg)
-sideTickMarkers o s =
+sideTickMarkers : Orientation -> Float -> Float -> List (Svg.Svg msg)
+sideTickMarkers o s beats =
     List.concatMap
         (\( _, beat ) ->
             case o of
@@ -388,11 +388,11 @@ sideTickMarkers o s =
                     , triangle [ ( x, yBottom ), ( x - 4, yBottom + 6 ), ( x + 4, yBottom + 6 ) ] blueColor
                     ]
         )
-        Geometry.sideTicks
+        (Geometry.sideTicks beats)
 
 
-sideTickLabels : Orientation -> Float -> List (Svg.Svg msg)
-sideTickLabels o s =
+sideTickLabels : Orientation -> Float -> Float -> List (Svg.Svg msg)
+sideTickLabels o s beats =
     List.concatMap
         (\( value, beat ) ->
             case o of
@@ -462,11 +462,11 @@ sideTickLabels o s =
                         [ Svg.text ("-" ++ String.fromInt value) ]
                     ]
         )
-        Geometry.sideTicks
+        (Geometry.sideTicks beats)
 
 
-endTickMarkers : Orientation -> Float -> List (Svg.Svg msg)
-endTickMarkers o s =
+endTickMarkers : Orientation -> Float -> Float -> List (Svg.Svg msg)
+endTickMarkers o s beats =
     List.map
         (\( value, column ) ->
             let
@@ -487,21 +487,21 @@ endTickMarkers o s =
                             Geometry.side + (Geometry.maxColumn - column) * s
 
                         y0 =
-                            Geometry.head + 3000
+                            Geometry.head + beats
                     in
                     endTickLine x y0 x (y0 + 6) color
 
                 Horizontal ->
                     let
                         x0 =
-                            56 + 3000
+                            56 + beats
 
                         y =
                             Geometry.head + Geometry.side + column * s
                     in
                     endTickLine x0 y (x0 + 6) y color
         )
-        Geometry.endTicks
+        (Geometry.endTicks beats)
 
 
 endTickLine : Float -> Float -> Float -> Float -> String -> Svg.Svg msg
@@ -519,8 +519,8 @@ endTickLine x1 y1 x2 y2 color =
         []
 
 
-endTickLabels : Orientation -> Float -> List (Svg.Svg msg)
-endTickLabels o s =
+endTickLabels : Orientation -> Float -> Float -> List (Svg.Svg msg)
+endTickLabels o s beats =
     List.map
         (\( value, column ) ->
             let
@@ -541,7 +541,7 @@ endTickLabels o s =
                 Vertical ->
                     Svg.text_
                         [ A.x (String.fromFloat (Geometry.side + (Geometry.maxColumn - column) * s))
-                        , A.y (String.fromFloat (Geometry.head + 3000 + 14))
+                        , A.y (String.fromFloat (Geometry.head + beats + 14))
                         , A.fontSize "10"
                         , A.fill fill
                         , A.fontFamily "sans-serif"
@@ -553,7 +553,7 @@ endTickLabels o s =
 
                 Horizontal ->
                     Svg.text_
-                        [ A.x (String.fromFloat (56 + 3000 + 14))
+                        [ A.x (String.fromFloat (56 + beats + 14))
                         , A.y (String.fromFloat (Geometry.head + Geometry.side + column * s))
                         , A.fontSize "10"
                         , A.fill fill
@@ -564,11 +564,11 @@ endTickLabels o s =
                         ]
                         [ Svg.text label ]
         )
-        Geometry.endTicks
+        (Geometry.endTicks beats)
 
 
-endSymbols : Orientation -> Float -> List (Svg.Svg msg)
-endSymbols o s =
+endSymbols : Orientation -> Float -> Float -> List (Svg.Svg msg)
+endSymbols o s beats =
     let
         symbolFont =
             "14"
@@ -580,7 +580,7 @@ endSymbols o s =
         Horizontal ->
             let
                 x =
-                    56 + 3000 + 14
+                    56 + beats + 14
             in
             [ Svg.text_
                 [ A.x (String.fromFloat x)
@@ -609,7 +609,7 @@ endSymbols o s =
         Vertical ->
             let
                 y =
-                    Geometry.head + 3000 + 14
+                    Geometry.head + beats + 14
             in
             [ Svg.text_
                 [ A.x (String.fromFloat (Geometry.side + 384 * s + offset))
@@ -689,8 +689,8 @@ rateLineWithWidth o s width line =
         []
 
 
-rateLineLabel : Orientation -> Float -> RateLine -> Svg.Svg msg
-rateLineLabel o s line =
+rateLineLabel : Orientation -> Float -> Float -> RateLine -> Svg.Svg msg
+rateLineLabel o s beats line =
     let
         ( x1, y1 ) =
             Geometry.toScreen o s line.start
@@ -716,13 +716,13 @@ rateLineLabel o s line =
                     { left = Geometry.side
                     , top = Geometry.head
                     , right = Geometry.side + 384 * s
-                    , bottom = Geometry.head + 3000
+                    , bottom = Geometry.head + beats
                     }
 
                 Horizontal ->
                     { left = 56
                     , top = Geometry.head + Geometry.side
-                    , right = 56 + 3000
+                    , right = 56 + beats
                     , bottom = Geometry.head + Geometry.side + 384 * s
                     }
 
@@ -782,8 +782,8 @@ labelWidth label =
         |> toFloat
 
 
-rateLineExport : Orientation -> Float -> RateLine -> Svg.Svg msg
-rateLineExport o s line =
+rateLineExport : Orientation -> Float -> Float -> RateLine -> Svg.Svg msg
+rateLineExport o s beats line =
     let
         ( x1, y1 ) =
             Geometry.toScreen o s line.start
@@ -795,7 +795,7 @@ rateLineExport o s line =
         [ rateLineVisual o s line
         , handlePlain x1 y1
         , handlePlain x2 y2
-        , rateLineLabel o s line
+        , rateLineLabel o s beats line
         ]
 
 
@@ -812,8 +812,8 @@ handlePlain x y =
         []
 
 
-rateLineInteractive : Orientation -> Float -> Bool -> RateLine -> Svg.Svg Msg
-rateLineInteractive o s selected line =
+rateLineInteractive : Orientation -> Float -> Float -> Bool -> RateLine -> Svg.Svg Msg
+rateLineInteractive o s beats selected line =
     let
         ( x1, y1 ) =
             Geometry.toScreen o s line.start
@@ -848,7 +848,7 @@ rateLineInteractive o s selected line =
         [ rateLineWithWidth o s width line
         , handle True x1 y1 "測定線の始点"
         , handle False x2 y2 "測定線の終点"
-        , rateLineLabel o s line
+        , rateLineLabel o s beats line
         ]
 
 

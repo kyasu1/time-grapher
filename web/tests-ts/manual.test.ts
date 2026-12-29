@@ -36,6 +36,13 @@ describe('取扱説明書', () => {
     );
   });
 
+  it('7振動で表示は、グラフが2625打点で終わり、終端の目盛りで日差を読むと書く', () => {
+    const html = readFileSync(join(manualDir, 'index.html'), 'utf8');
+    expect(html).toContain(
+      '7振動で表示している間は、グラフは2625打点で終わります。日差は線の終わりを終端の目盛り（横表示は右端、縦表示は下端）で読みます。',
+    );
+  });
+
   it('外部のスクリプトや読み込みを使わず、PDF が生成されている', () => {
     const html = readFileSync(join(manualDir, 'index.html'), 'utf8');
     const css = readFileSync(join(manualDir, 'manual.css'), 'utf8');
