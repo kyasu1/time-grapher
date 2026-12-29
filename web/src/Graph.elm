@@ -13,6 +13,7 @@ import Svg.Attributes as A
 import Svg.Events
 import Svg.Keyed as Keyed
 import Svg.Lazy as Lazy
+import TextFit
 import Types exposing (Measurement, Orientation(..), Point, RateLine, Settings)
 
 
@@ -110,8 +111,8 @@ pointTransform o s =
             "matrix(0 " ++ String.fromFloat s ++ " 1 0 56 " ++ String.fromFloat (Geometry.head + Geometry.side) ++ ")"
 
 
-view : String -> Settings -> Measurement -> List RateLine -> Maybe Int -> Maybe RateLine -> Html.Html Msg
-view title settings m lines selectedId preview =
+view : String -> Settings -> Measurement -> List RateLine -> Maybe Int -> Maybe RateLine -> Bool -> Html.Html Msg
+view title settings m lines selectedId preview sevenBeat =
     let
         o =
             settings.orientation
@@ -126,7 +127,7 @@ view title settings m lines selectedId preview =
             Geometry.graphHeight o s m.beats
 
         content =
-            commonContentWithPreview o s settings.showTicks w h title m (gridPreviewLayer o s m)
+            commonContentWithPreview o s settings.showTicks w h title m sevenBeat (gridPreviewLayer o s m)
                 ++ (if settings.showRateLines then
                         List.map (\line -> rateLineInteractive o s m.beats (Just line.id == selectedId) line) lines
                             ++ (case preview of
@@ -151,8 +152,8 @@ view title settings m lines selectedId preview =
         content
 
 
-exportView : String -> Settings -> Measurement -> List RateLine -> Html.Html msg
-exportView title settings m lines =
+exportView : String -> Settings -> Measurement -> List RateLine -> Bool -> Html.Html msg
+exportView title settings m lines sevenBeat =
     let
         exportSettings =
             { settings | scale = 1.0 }
@@ -170,7 +171,7 @@ exportView title settings m lines =
             Geometry.graphHeight o s m.beats
 
         content =
-            commonContent o s exportSettings.showTicks w h title m
+            commonContent o s exportSettings.showTicks w h title m sevenBeat
                 ++ (if exportSettings.showRateLines then
                         List.map (rateLineExport o s m.beats) lines
 
@@ -188,13 +189,32 @@ exportView title settings m lines =
         content
 
 
-commonContent : Orientation -> Float -> Bool -> Float -> Float -> String -> Measurement -> List (Svg.Svg msg)
-commonContent o s showLabels w h title m =
-    commonContentWithPreview o s showLabels w h title m []
+conditionMargin : Float
+conditionMargin =
+    12
 
 
-commonContentWithPreview : Orientation -> Float -> Bool -> Float -> Float -> String -> Measurement -> List (Svg.Svg msg) -> List (Svg.Svg msg)
-commonContentWithPreview o s showLabels w h title m preview =
+conditionFont : Float
+conditionFont =
+    13
+
+
+conditionFontSize : Float -> Measurement -> Bool -> Float
+conditionFontSize w m sevenBeat =
+    if sevenBeat then
+        TextFit.fitFontSize conditionFont (w - 2 * conditionMargin) m.condition
+
+    else
+        conditionFont
+
+
+commonContent : Orientation -> Float -> Bool -> Float -> Float -> String -> Measurement -> Bool -> List (Svg.Svg msg)
+commonContent o s showLabels w h title m sevenBeat =
+    commonContentWithPreview o s showLabels w h title m sevenBeat []
+
+
+commonContentWithPreview : Orientation -> Float -> Bool -> Float -> Float -> String -> Measurement -> Bool -> List (Svg.Svg msg) -> List (Svg.Svg msg)
+commonContentWithPreview o s showLabels w h title m sevenBeat preview =
     [ Svg.rect
         [ A.x "0"
         , A.y "0"
@@ -213,9 +233,9 @@ commonContentWithPreview o s showLabels w h title m preview =
         ]
         [ Svg.text title ]
     , Svg.text_
-        [ A.x "12"
+        [ A.x (String.fromFloat conditionMargin)
         , A.y "41"
-        , A.fontSize "13"
+        , A.fontSize (String.fromFloat (conditionFontSize w m sevenBeat))
         , A.fill blackColor
         , A.fontFamily "sans-serif"
         , A.xmlSpace "preserve"

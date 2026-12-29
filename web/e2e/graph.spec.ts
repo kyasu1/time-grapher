@@ -963,6 +963,56 @@ async function measureOverlaps(page: Page, selector: string, clone: boolean) {
   );
 }
 
+async function conditionMargins(
+  page: Page,
+  selector: string,
+  clone: boolean,
+  margin: number,
+) {
+  return await page.evaluate(
+    ({ selector, clone, margin }) => {
+      const source = document.querySelector(selector) as SVGSVGElement | null;
+      if (!source) return { missing: true };
+      let svg = source;
+      let temp: SVGSVGElement | null = null;
+      if (clone) {
+        const copy = source.cloneNode(true) as SVGSVGElement;
+        copy.removeAttribute('id');
+        copy.style.position = 'fixed';
+        copy.style.left = '-100000px';
+        copy.style.top = '0';
+        copy.style.display = 'block';
+        document.body.appendChild(copy);
+        svg = copy;
+        temp = copy;
+      }
+      const condition = Array.from(svg.querySelectorAll('text')).find((t) =>
+        (t.textContent ?? '').includes('F=8.0'),
+      );
+      if (!condition) {
+        if (temp) temp.remove();
+        return { missing: true };
+      }
+      const svgRect = svg.getBoundingClientRect();
+      const conditionRect = condition.getBoundingClientRect();
+      const viewWidth = svg.viewBox.baseVal.width;
+      const scale = svgRect.width / viewWidth;
+      const result = {
+        missing: false,
+        left: conditionRect.left - svgRect.left,
+        right: svgRect.right - conditionRect.right,
+        margin: margin * scale,
+        textWidth: condition.getComputedTextLength(),
+        available: viewWidth - 2 * margin,
+        fontSize: Number(condition.getAttribute('font-size')),
+      };
+      if (temp) temp.remove();
+      return result;
+    },
+    { selector, clone, margin },
+  );
+}
+
 test('画面・PNG・印刷の縦横で、文字と印が重ならず、はみ出しもない', async ({ page }) => {
   await openApp(page);
   await replay(page, fixture('rate_plus20.bin'));
@@ -2656,8 +2706,10 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
                 l.bottom > svgRect.bottom + 0.5,
             )
             .map((l) => l.text);
-          const texts = Array.from(svg.querySelectorAll('text')).map((t) =>
-            (t.textContent ?? '').trim(),
+          const textEls = Array.from(svg.querySelectorAll('text'));
+          const texts = textEls.map((t) => (t.textContent ?? '').trim());
+          const conditionEl = textEls.find((t) =>
+            (t.textContent ?? '').includes('F=8.0'),
           );
           return {
             width: Number(svg.getAttribute('width')),
@@ -2679,6 +2731,9 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
             hasMinus8: texts.includes('-8'),
             hasPlus9: texts.includes('+9'),
             hasMinus9: texts.includes('-9'),
+            conditionFontSize: conditionEl
+              ? Number(conditionEl.getAttribute('font-size'))
+              : 0,
           };
         },
         { orientation, scale },
@@ -2701,6 +2756,11 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
       expect(info.hasPlus9 && info.hasMinus9, `${tag} ±9`).toBe(true);
       expect(info.labelOverlaps, `${tag} label overlaps`).toEqual([]);
       expect(info.clipped, `${tag} clipped labels`).toEqual([]);
+      if (orientation === 'vertical' && scale < 1) {
+        expect(info.conditionFontSize, `${tag} condition font shrinks`).toBeLessThan(13);
+      } else {
+        expect(info.conditionFontSize, `${tag} condition font stays`).toBe(13);
+      }
       expect(info.spacing, `${tag} label spacing`).toBeCloseTo(21.875 * scale, 1);
       if (orientation === 'horizontal') {
         expect(Math.abs(info.firstLine.x1 - (56 + 2625)), `${tag} end x1`).toBeLessThan(0.01);
@@ -2718,10 +2778,14 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
       const overlaps = await measureOverlaps(page, '#graph', false);
       expect(overlaps.missing, tag).toBeFalsy();
       expect(overlaps.overlaps, `${tag} overlaps`).toEqual([]);
-      expect(
-        overlaps.clipped.filter((label) => digitSequence.includes(label)),
-        `${tag} clipped`,
-      ).toEqual([]);
+      expect(overlaps.clipped, `${tag} clipped`).toEqual([]);
+      const margins = await conditionMargins(page, '#graph', false, 12);
+      expect(margins.missing, `${tag} condition`).toBeFalsy();
+      expect(margins.left, `${tag} condition left margin`).toBeGreaterThanOrEqual(12 - 0.5);
+      expect(margins.right, `${tag} condition right margin`).toBeGreaterThanOrEqual(12 - 0.5);
+      expect(margins.textWidth, `${tag} condition width`).toBeLessThanOrEqual(
+        margins.available! + 0.01,
+      );
     }
 
     await expect
@@ -2741,8 +2805,10 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
         y: Number(el.getAttribute('y')),
       }));
       const sorted = labels.slice().sort((a, b) => (o === 'horizontal' ? a.y - b.y : a.x - b.x));
-      const texts = Array.from(svg.querySelectorAll('text')).map((t) =>
-        (t.textContent ?? '').trim(),
+      const textEls = Array.from(svg.querySelectorAll('text'));
+      const texts = textEls.map((t) => (t.textContent ?? '').trim());
+      const conditionEl = textEls.find((t) =>
+        (t.textContent ?? '').includes('F=8.0'),
       );
       return {
         width: Number(svg.getAttribute('width')),
@@ -2760,6 +2826,9 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
         polygonCount: svg.querySelectorAll('polygon').length,
         hasPlus8: texts.includes('+8'),
         hasMinus8: texts.includes('-8'),
+        conditionFontSize: conditionEl
+          ? Number(conditionEl.getAttribute('font-size'))
+          : 0,
       };
     }, orientation);
     expect(exportedInfo.width, `${orientation} export width`).toBe(
@@ -2774,6 +2843,7 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
     expect(exportedInfo.spacing, `${orientation} export spacing`).toBeCloseTo(21.875, 2);
     expect(exportedInfo.polygonCount, `${orientation} export markers`).toBe(40);
     expect(exportedInfo.hasPlus8 || exportedInfo.hasMinus8, `${orientation} export ±8`).toBe(false);
+    expect(exportedInfo.conditionFontSize, `${orientation} export condition font`).toBe(13);
     if (orientation === 'horizontal') {
       expect(Math.abs(exportedInfo.firstLine.x1 - 2681)).toBeLessThan(0.01);
       expect(Math.abs(exportedInfo.firstLine.y1 - 272)).toBeLessThan(0.01);
@@ -2784,10 +2854,19 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
     const exportedOverlaps = await measureOverlaps(page, '#export-graph', true);
     expect(exportedOverlaps.missing, `${orientation} export`).toBeFalsy();
     expect(exportedOverlaps.overlaps, `${orientation} export overlaps`).toEqual([]);
+    expect(exportedOverlaps.clipped, `${orientation} export clipped`).toEqual([]);
+    const exportMargins = await conditionMargins(page, '#export-graph', true, 12);
+    expect(exportMargins.missing, `${orientation} export condition`).toBeFalsy();
+    expect(exportMargins.left, `${orientation} export condition left margin`).toBeGreaterThanOrEqual(
+      12 - 0.5,
+    );
     expect(
-      exportedOverlaps.clipped.filter((label) => digitSequence.includes(label)),
-      `${orientation} export clipped`,
-    ).toEqual([]);
+      exportMargins.right,
+      `${orientation} export condition right margin`,
+    ).toBeGreaterThanOrEqual(12 - 0.5);
+    expect(exportMargins.textWidth, `${orientation} export condition width`).toBeLessThanOrEqual(
+      exportMargins.available! + 0.01,
+    );
 
     await page.emulateMedia({ media: 'print' });
     await expect(page.locator('#print-graph')).toBeVisible();
@@ -2803,6 +2882,7 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
       const texts = Array.from(svg.querySelectorAll('[data-print-kind="side"]')).map((t) =>
         (t.textContent ?? '').trim(),
       );
+      const conditionEl = svg.querySelector('[data-print-kind="condition"]');
       return {
         width: svg.getAttribute('width'),
         height: svg.getAttribute('height'),
@@ -2813,6 +2893,9 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
         polygonCount: svg.querySelectorAll('polygon').length,
         sideHas8: texts.includes('+8') || texts.includes('-8'),
         sideHas9: texts.includes('+9') && texts.includes('-9'),
+        conditionFontSize: conditionEl
+          ? Number(conditionEl.getAttribute('font-size'))
+          : 0,
       };
     }, orientation);
     expect(printInfo.lineCount, `${orientation} print end lines`).toBe(15);
@@ -2820,7 +2903,12 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
     expect(printInfo.polygonCount, `${orientation} print markers`).toBe(40);
     expect(printInfo.sideHas8, `${orientation} print ±8`).toBe(false);
     expect(printInfo.sideHas9, `${orientation} print ±9`).toBe(true);
+    const basePrintConditionFont = (8.5 * 25.4) / 72;
     if (orientation === 'horizontal') {
+      expect(printInfo.conditionFontSize, 'horizontal print condition font').toBeCloseTo(
+        basePrintConditionFont,
+        4,
+      );
       expect(printInfo.width).toBe('277mm');
       expect(Math.abs(printInfo.firstLine.x1 - 268)).toBeLessThan(0.01);
       expect(Math.abs(printInfo.firstLine.x2 - 269.8)).toBeLessThan(0.01);
@@ -2829,6 +2917,9 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
         3,
       );
     } else {
+      expect(printInfo.conditionFontSize, 'vertical print condition font').toBeLessThan(
+        basePrintConditionFont,
+      );
       expect(printInfo.height).toBe('270mm');
       expect(Math.abs(printInfo.firstLine.y1 - 260)).toBeLessThan(0.01);
       expect(Math.abs(printInfo.firstLine.y2 - 261.8)).toBeLessThan(0.01);
@@ -2840,10 +2931,19 @@ test('7振動で表示の用紙は2625打点で、画面・PNG用・印刷の目
     const printedOverlaps = await measureOverlaps(page, '#print-graph', false);
     expect(printedOverlaps.missing, `${orientation} print`).toBeFalsy();
     expect(printedOverlaps.overlaps, `${orientation} print overlaps`).toEqual([]);
-    expect(
-      printedOverlaps.clipped.filter((label) => digitSequence.includes(label)),
-      `${orientation} print clipped`,
-    ).toEqual([]);
+    expect(printedOverlaps.clipped, `${orientation} print clipped`).toEqual([]);
+    const printMargins = await conditionMargins(page, '#print-graph', false, 1.5);
+    expect(printMargins.missing, `${orientation} print condition`).toBeFalsy();
+    const printMarginPx = printMargins.margin!;
+    expect(printMargins.left, `${orientation} print condition left margin`).toBeGreaterThanOrEqual(
+      printMarginPx - 0.5,
+    );
+    expect(printMargins.right, `${orientation} print condition right margin`).toBeGreaterThanOrEqual(
+      printMarginPx - 0.5,
+    );
+    expect(printMargins.textWidth, `${orientation} print condition width`).toBeLessThanOrEqual(
+      printMargins.available! + 0.01,
+    );
     await page.emulateMedia({ media: 'screen' });
   }
 

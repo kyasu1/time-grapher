@@ -8,6 +8,7 @@ import Svg
 import Svg.Attributes as A
 import Svg.Keyed as Keyed
 import Svg.Lazy as Lazy
+import TextFit
 import Types exposing (Measurement, Orientation(..), Point, RateLine, Settings)
 
 
@@ -191,8 +192,8 @@ layoutFor settings beats =
             horizontalLayout beats
 
 
-view : String -> Settings -> Measurement -> List RateLine -> Svg.Svg msg
-view title settings measurement lines =
+view : String -> Settings -> Measurement -> List RateLine -> Bool -> Svg.Svg msg
+view title settings measurement lines sevenBeat =
     let
         layout =
             layoutFor settings measurement.beats
@@ -212,7 +213,7 @@ view title settings measurement lines =
             , A.fill "#ffffff"
             ]
             []
-         , titleText title measurement
+         , titleText title measurement sevenBeat layout
          ]
             ++ sideTickMarkers layout
             ++ endTickMarkers layout
@@ -235,11 +236,25 @@ view title settings measurement lines =
         )
 
 
-titleText : String -> Measurement -> Svg.Svg msg
-titleText title measurement =
+conditionMargin : Float
+conditionMargin =
+    1.5
+
+
+conditionFontSize : Layout -> Measurement -> Bool -> Float
+conditionFontSize layout measurement sevenBeat =
+    if sevenBeat then
+        TextFit.fitFontSize conditionFont (layout.width - 2 * conditionMargin) measurement.condition
+
+    else
+        conditionFont
+
+
+titleText : String -> Measurement -> Bool -> Layout -> Svg.Svg msg
+titleText title measurement sevenBeat layout =
     Svg.g []
         [ Svg.text_
-            [ A.x "1.5"
+            [ A.x (String.fromFloat conditionMargin)
             , A.y "4.3"
             , A.fontSize (String.fromFloat titleFont)
             , A.fill blackColor
@@ -249,9 +264,9 @@ titleText title measurement =
             ]
             [ Svg.text title ]
         , Svg.text_
-            [ A.x "1.5"
+            [ A.x (String.fromFloat conditionMargin)
             , A.y "9.2"
-            , A.fontSize (String.fromFloat conditionFont)
+            , A.fontSize (String.fromFloat (conditionFontSize layout measurement sevenBeat))
             , A.fill blackColor
             , A.fontFamily "sans-serif"
             , A.xmlSpace "preserve"

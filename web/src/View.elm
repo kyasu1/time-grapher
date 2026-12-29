@@ -1124,6 +1124,7 @@ paperView model rows =
                     model.rateLines
                     model.selectedRateLineId
                     model.previewLine
+                    (model.sevenBeat == Just True)
                 , Html.div
                     [ Attr.id "graph-overlay"
                     , Attr.class "absolute inset-0"
@@ -1153,6 +1154,7 @@ paperView model rows =
                     model.rateLines
                     model.selectedRateLineId
                     Nothing
+                    (model.sevenBeat == Just True)
                 ]
             ]
 
@@ -1609,8 +1611,8 @@ printArea model =
         [ Attr.id "print-area"
         , Attr.class ("print-only " ++ printClass model.settings)
         ]
-        [ Graph.exportView model.title model.settings model.graphMeasurement model.rateLines
-        , PrintGraph.view model.title model.settings model.graphMeasurement model.rateLines
+        [ Graph.exportView model.title model.settings model.graphMeasurement model.rateLines (model.sevenBeat == Just True)
+        , PrintGraph.view model.title model.settings model.graphMeasurement model.rateLines (model.sevenBeat == Just True)
         ]
 
 
