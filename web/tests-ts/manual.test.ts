@@ -29,10 +29,17 @@ describe('取扱説明書', () => {
     expect(missing).toEqual([]);
   });
 
-  it('7振動で表示は、測定中でなく F=8.0 のグラフがあるときに出ると書く', () => {
+  it('7振動で表示は、グラフがあり測定中でないときに使えると書く', () => {
     const html = readFileSync(join(manualDir, 'index.html'), 'utf8');
     expect(html).toContain(
-      '25,200振動（7振動）の時計を1本の線で表示。測定中でなく、F=8.0のグラフがあるときに出る。',
+      '25,200振動（7振動）の時計を1本の線で表示。グラフがあり、測定中でないときに使える。',
+    );
+  });
+
+  it('複数回の測定の切り替え方を書く', () => {
+    const html = readFileSync(join(manualDir, 'index.html'), 'utf8');
+    expect(html).toContain(
+      '複数回の測定が入ったファイルは最後の測定を表示し、［前の測定］［次の測定］で切り替えられます。',
     );
   });
 

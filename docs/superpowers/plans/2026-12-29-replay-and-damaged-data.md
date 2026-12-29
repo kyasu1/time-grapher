@@ -114,10 +114,10 @@
 **Files:**
 - Modify: `docs/manual/index.html`、`npm run manual` が作る画像とPDF、`web/tests-ts/manual.test.ts`
 
-- [ ] **Step 1: 本文を直す。** `manual.test.ts` の該当する文も合わせる。
+- [x] **Step 1: 本文を直す。** `manual.test.ts` の該当する文も合わせる。
   - ［7振動で表示］の行: `25,200振動（7振動）の時計を1本の線で表示。グラフがあり、測定中でないときに使える。`
   - 生データの再生の段落の最後に加える: `複数回の測定が入ったファイルは最後の測定を表示し、［前の測定］［次の測定］で切り替えられます。`
-- [ ] **Step 2:** `npm run manual` で画像とPDFを作り直す。PDFが10ページのままで、画像の操作の並びが切れたり重なったりしていないことを目で確かめる。
-- [ ] **Step 3:** `web` で `npm test`、`npm run check`、`npm run build`、`npm run e2e` がすべて通る。
-- [ ] **Step 4:** コミット `docs: explain replay selection and seven-beat checkbox`
-- [ ] **Step 5:** `claude` へagmsgで、コミット、各テストの件数、計画から変えた点、残った問題を報告する。
+- [x] **Step 2:** `npm run manual` で画像とPDFを作り直す。PDFが10ページのままで、画像の操作の並びが切れたり重なったりしていないことを目で確かめる。
+- [x] **Step 3:** `web` で `npm test`、`npm run check`、`npm run build`、`npm run e2e` がすべて通る。
+- [x] **Step 4:** コミット `docs: explain replay selection and seven-beat checkbox`
+- [x] **Step 5:** `claude` へagmsgで、コミット、各テストの件数、計画から変えた点、残った問題を報告する。
