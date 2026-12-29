@@ -162,7 +162,157 @@ suite =
                         && List.length (List.filter isWarning events) == 1
                     )
                     True
+        , Test.test "行の先頭の1・3バイトが化けても3行と終了部を読む" <|
+            \_ ->
+                let
+                    pairs =
+                        [ ( 0, 0 )
+                        , ( 1, 0 )
+                        , ( 0, 0x80 )
+                        , ( 3, 0 )
+                        , ( 0, 1 )
+                        , ( 0, 0x1D )
+                        , ( 0x1B, 0 )
+                        ]
+
+                    normal =
+                        withoutWarnings (feedAll (normalTelegram (image [])))
+
+                    results =
+                        List.map
+                            (\( a, b ) ->
+                                let
+                                    events =
+                                        feedAll (damagedTelegram a b (image []))
+                                in
+                                ( withoutWarnings events, countRowHeaderDamaged events )
+                            )
+                            pairs
+                in
+                Expect.equal (List.repeat (List.length pairs) ( normal, 2 )) results
+        , Test.test "画像に0A 12 1B 1D 0Aを含む行でも化けた先頭を読む" <|
+            \_ ->
+                let
+                    payload =
+                        image [ 0x0A, 0x12, 0x1B, 0x1D, 0x0A ]
+
+                    pairs =
+                        [ ( 0, 0 )
+                        , ( 1, 0 )
+                        , ( 0, 0x80 )
+                        , ( 3, 0 )
+                        , ( 0, 1 )
+                        , ( 0, 0x1D )
+                        , ( 0x1B, 0 )
+                        ]
+
+                    normal =
+                        withoutWarnings (feedAll (normalTelegram payload))
+
+                    results =
+                        List.map
+                            (\( a, b ) ->
+                                let
+                                    events =
+                                        feedAll (damagedTelegram a b payload)
+                                in
+                                ( withoutWarnings events, countRowHeaderDamaged events )
+                            )
+                            pairs
+                in
+                Expect.equal (List.repeat (List.length pairs) ( normal, 2 )) results
+        , Test.test "正常な複数行の電文ではrow-header-damagedが0件" <|
+            \_ ->
+                feedAll (normalTelegram (image []))
+                    |> countRowHeaderDamaged
+                    |> Expect.equal 0
+        , Test.test "行の直後が行の先頭に合わなければCommandとして読む" <|
+            \_ ->
+                let
+                    stream =
+                        fullRow (image [])
+                            ++ [ 0x00, 0x40, 0x00, 0x2A, 0x31, 0x0A ]
+                in
+                feedAll stream
+                    |> Expect.equal
+                        [ RowReceived (image [])
+                        , TextLine [ 0x00, 0x40, 0x00, 0x2A, 0x31 ]
+                        ]
+        , Test.test "化けた電文も受信の区切り位置で結果が変わらない" <|
+            \_ ->
+                let
+                    telegram =
+                        damagedTelegram 0 0 (image [ 0x0A, 0x12, 0x1B, 0x1D, 0x0A ])
+
+                    expected =
+                        feedAll telegram
+                in
+                Expect.equal
+                    [ expected
+                    , feedChunks 1 telegram
+                    , feedChunks 7 telegram
+                    , feedChunks 64 telegram
+                    , feedChunks 255 telegram
+                    , feedChunks 1000 telegram
+                    ]
+                    (List.repeat 6 expected)
         ]
+
+
+fullRow : List Int -> List Int
+fullRow payload =
+    [ 0x1B, 0x40, 0x1D, 0x2A, 0x30, 0x01 ] ++ payload ++ trailer
+
+
+damagedRow : Int -> Int -> List Int -> List Int
+damagedRow a b payload =
+    [ a, 0x40, b, 0x2A, 0x30, 0x01 ] ++ payload ++ trailer
+
+
+normalTelegram : List Int -> List Int
+normalTelegram payload =
+    fullRow payload
+        ++ fullRow payload
+        ++ fullRow payload
+        ++ endBytes [ 0x20, 0x41, 0x42 ]
+
+
+damagedTelegram : Int -> Int -> List Int -> List Int
+damagedTelegram a b payload =
+    fullRow payload
+        ++ damagedRow a b payload
+        ++ damagedRow a b payload
+        ++ endBytes [ 0x20, 0x41, 0x42 ]
+
+
+withoutWarnings : List Event -> List Event
+withoutWarnings events =
+    List.filter
+        (\e ->
+            case e of
+                ProtocolWarning _ ->
+                    False
+
+                _ ->
+                    True
+        )
+        events
+
+
+countRowHeaderDamaged : List Event -> Int
+countRowHeaderDamaged events =
+    List.length
+        (List.filter
+            (\e ->
+                case e of
+                    ProtocolWarning warning ->
+                        warning.code == "row-header-damaged"
+
+                    _ ->
+                        False
+            )
+            events
+        )
 
 
 isTextLine : Event -> Bool

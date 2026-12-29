@@ -41,16 +41,16 @@
 **Interfaces:**
 - Produces: `Protocol` の公開関数は変えない。新しい警告コード `row-header-damaged`。
 
-- [ ] **Step 1: 失敗するテストを書く。** 既存の補助関数（`feedAll`、`image`、`trailer`、`endBytes`、`splitChunks`）を使う。
+- [x] **Step 1: 失敗するテストを書く。** 既存の補助関数（`feedAll`、`image`、`trailer`、`endBytes`、`splitChunks`）を使う。
   - `damaged a b = [ a, 0x40, b, 0x2A, 0x30, 0x01 ]` を2行目以降の先頭にした3行の電文 + 終了部で、`( a, b )` が `(0,0) (1,0) (0,0x80) (3,0) (0,1) (0,0x1D) (0x1B,0)` のどれでも、`ProtocolWarning` を除いたイベントが、先頭が `1B 40 1D 2A 30 01` の電文と一致する。`row-header-damaged` の警告は2件。
   - 画像に `[ 0x0A, 0x12, 0x1B, 0x1D, 0x0A ]` を含む行でも同じ。
   - 正常な複数行の電文では `row-header-damaged` が0件。
   - 行の直後が `[ 0x00, 0x40, 0x00, 0x2A, 0x31 ]` のときは行と認めず、その後の `0A` で `TextLine [ 0x00, 0x40, 0x00, 0x2A, 0x31 ]` が出る。
   - 化けた電文を1、7、64、255、1000バイトと一括で渡し、イベントの列が等しい。
-- [ ] **Step 2:** `cd web && npx elm-test tests/ProtocolTest.elm` で、追加したテストの失敗を確認する。
-- [ ] **Step 3:** 設計書2.3のとおり実装する。`RowStart { bytes : List Int }` を加え、`RowTrailer` の2つの行き先を `RowStart { bytes = [] }` にする。合わないときは、ためたバイトを `Command { text = [], overflowed = False }` から `feed` で順に処理し、イベントを順番どおりつなぐ。`Graph.errorText` に文言を加える。
-- [ ] **Step 4:** `npx elm-test` がすべて通る。
-- [ ] **Step 5:** コミット `fix(web): keep reading rows with damaged headers`
+- [x] **Step 2:** `cd web && npx elm-test tests/ProtocolTest.elm` で、追加したテストの失敗を確認する。
+- [x] **Step 3:** 設計書2.3のとおり実装する。`RowStart { bytes : List Int }` を加え、`RowTrailer` の2つの行き先を `RowStart { bytes = [] }` にする。合わないときは、ためたバイトを `Command { text = [], overflowed = False }` から `feed` で順に処理し、イベントを順番どおりつなぐ。`Graph.errorText` に文言を加える。
+- [x] **Step 4:** `npx elm-test` がすべて通る。
+- [x] **Step 5:** コミット `fix(web): keep reading rows with damaged headers`
 
 ### Task 2: 「7振動で表示」をいつも出す
 

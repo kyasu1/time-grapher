@@ -10,6 +10,7 @@ type Parser
     | RowHeader { remaining : Int, header : List Int }
     | RowData { remaining : Int, bytesRev : List Int }
     | RowTrailer { remaining : Int, first : List Int }
+    | RowStart { bytes : List Int }
     | Text { text : List Int, overflowed : Bool }
     | Skip { remaining : Int, dest : SkipDest }
 
@@ -109,12 +110,32 @@ feed parser byte =
                 ( RowTrailer { remaining = st.remaining - 1, first = first }, [] )
 
             else if List.take 2 first /= [ 29, 47 ] then
-                ( Command { text = [], overflowed = False }
+                ( RowStart { bytes = [] }
                 , [ ProtocolWarning { code = "row-trailer", count = 1 } ]
                 )
 
             else
-                ( Command { text = [], overflowed = False }, [] )
+                ( RowStart { bytes = [] }, [] )
+
+        RowStart st ->
+            let
+                bytes =
+                    st.bytes ++ [ byte ]
+            in
+            if not (rowStartPrefixMatches bytes) then
+                feedList (Command { text = [], overflowed = False }) bytes
+
+            else if List.length bytes == 6 then
+                ( RowData { remaining = 384, bytesRev = [] }
+                , if rowStartDamaged bytes then
+                    [ ProtocolWarning { code = "row-header-damaged", count = 1 } ]
+
+                  else
+                    []
+                )
+
+            else
+                ( RowStart { bytes = bytes }, [] )
 
         Text st ->
             if byte == 10 then
@@ -138,6 +159,57 @@ feed parser byte =
 
                     ToText ->
                         ( Text { text = [], overflowed = False }, [] )
+
+
+feedList : Parser -> List Int -> ( Parser, List Event )
+feedList parser bytes =
+    case bytes of
+        [] ->
+            ( parser, [] )
+
+        byte :: rest ->
+            let
+                ( next, events ) =
+                    feed parser byte
+
+                ( final, restEvents ) =
+                    feedList next rest
+            in
+            ( final, events ++ restEvents )
+
+
+rowStartPrefixMatches : List Int -> Bool
+rowStartPrefixMatches bytes =
+    List.indexedMap
+        (\index byte ->
+            case index of
+                1 ->
+                    byte == 0x40
+
+                3 ->
+                    byte == 0x2A
+
+                4 ->
+                    byte == 0x30
+
+                5 ->
+                    byte == 0x01
+
+                _ ->
+                    True
+        )
+        bytes
+        |> List.all identity
+
+
+rowStartDamaged : List Int -> Bool
+rowStartDamaged bytes =
+    case bytes of
+        b1 :: _ :: b3 :: _ ->
+            b1 /= 0x1B || b3 /= 0x1D
+
+        _ ->
+            False
 
 
 appendText :

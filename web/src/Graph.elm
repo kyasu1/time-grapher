@@ -88,6 +88,9 @@ errorText code =
         "row-header" ->
             "行ヘッダが 30 01 ではありません。"
 
+        "row-header-damaged" ->
+            "行の先頭が乱れていましたが、続けて読み取りました。"
+
         "row-trailer" ->
             "行の終わりが 1D 2F で始まりません。"
 
