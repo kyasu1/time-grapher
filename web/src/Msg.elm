@@ -42,6 +42,7 @@ type Msg
     | ClearCapturePressed
     | CaptureFileSelected (Array File)
     | FileLoaded Bytes.Bytes
+    | ReplayMeasurement Int
     | PlaybackTick
     | Tick Time.Posix
     | BeatTime Time.Posix

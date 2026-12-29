@@ -4,6 +4,27 @@ import { readFileSync } from 'node:fs';
 const fixture = (name: string) => `tests-ts/fixtures/${name}`;
 const capture = (name: string) => `tests/fixtures/captures/${name}`;
 
+function damagedConcatenatedReplay(): Buffer {
+  const first = Buffer.from(readFileSync(capture('05-f7-as-f8.bin')));
+  const pattern = Buffer.from([0x1b, 0x40, 0x1d, 0x2a, 0x30, 0x01]);
+  const positions: number[] = [];
+  let index = first.indexOf(pattern);
+  while (index !== -1) {
+    positions.push(index);
+    index = first.indexOf(pattern, index + 1);
+  }
+  expect(positions.length).toBe(375);
+  for (const position of positions.slice(240)) {
+    first[position] = 0x00;
+    first[position + 2] = 0x00;
+  }
+  return Buffer.concat([
+    first,
+    readFileSync(capture('02-early-stop.bin')),
+    readFileSync(capture('05-f7-as-f8.bin')),
+  ]);
+}
+
 async function openApp(page: Page): Promise<void> {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Time Grapher' })).toBeVisible();
@@ -2602,6 +2623,7 @@ test('375行の測定でも下書きは少数のpathにまとまり、描画が�
 test('05-f7-as-f8を再生すると7振動で表示を切り替えられ、元に戻すとSVGが一致する', async ({ page }) => {
   await openApp(page);
   await replay(page, capture('05-f7-as-f8.bin'));
+  await expect(page.locator('#replay-position')).toHaveCount(0);
 
   const checkbox = page.getByLabel('7振動で表示', { exact: true });
   await expect(checkbox).toBeVisible();
@@ -3035,5 +3057,69 @@ test('再生中（Measuring）は7振動で表示が無効になる', async ({ p
   await expect(checkbox).toBeDisabled();
   await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
   await expect(checkbox).toBeEnabled();
+});
+
+test('3回分の連結ファイルを再生し、前の測定と次の測定で切り替えられる', async ({ page }) => {
+  await openApp(page);
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'three-measurements.bin',
+    mimeType: 'application/octet-stream',
+    buffer: damagedConcatenatedReplay(),
+  });
+  const position = page.locator('#replay-position');
+  const prev = page.getByRole('button', { name: '前の測定', exact: true });
+  const next = page.getByRole('button', { name: '次の測定', exact: true });
+  await expect(position).toHaveText('3回中3回目', { timeout: 20_000 });
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+  await expect(prev).toBeEnabled();
+  await expect(next).toBeDisabled();
+
+  await prev.click();
+  await expect(position).toHaveText('3回中2回目');
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#point-count')).toHaveText('336 / 3,000 打点');
+  await expect(page.locator('#phase-detail')).toContainText('F=5.0');
+  await expect(prev).toBeEnabled();
+  await expect(next).toBeEnabled();
+
+  await prev.click();
+  await expect(position).toHaveText('3回中1回目');
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#point-count')).toHaveText('3,000 / 3,000 打点');
+  await expect(page.locator('#phase-status')).toHaveText('測定が終わりました');
+  await expect(page.locator('#phase-detail')).toContainText('F=8.0');
+  await expect(page.locator('#warnings')).toContainText(
+    '行の先頭が乱れていましたが、続けて読み取りました。 ×135',
+  );
+  await expect(prev).toBeDisabled();
+  await expect(next).toBeEnabled();
+
+  const sevenBeat = page.getByLabel('7振動で表示', { exact: true });
+  await expect(sevenBeat).toBeEnabled();
+  await sevenBeat.check();
+  await expect(page.locator('#phase-detail')).toContainText('→ 7振動で再計算');
+
+  await next.click();
+  await expect(position).toHaveText('3回中2回目');
+  await expect(page.locator('#finish-notice')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#phase-detail')).toContainText('F=5.0');
+  await expect(sevenBeat).not.toBeChecked();
+  await expect(page.locator('#phase-detail')).not.toContainText('→ 7振動で再計算');
+});
+
+test('28回分を連結したファイルでも最後の測定が20秒以内に出る', async ({ page }) => {
+  await openApp(page);
+  const one = readFileSync(capture('05-f7-as-f8.bin'));
+  const buffer = Buffer.concat(Array.from({ length: 28 }, () => one));
+  expect(buffer.length).toBeLessThanOrEqual(4194304);
+  const started = Date.now();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'many-measurements.bin',
+    mimeType: 'application/octet-stream',
+    buffer,
+  });
+  await expect(page.locator('#replay-position')).toHaveText('28回中28回目', { timeout: 20_000 });
+  expect(Date.now() - started).toBeLessThan(20_000);
 });
 

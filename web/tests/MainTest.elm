@@ -2,6 +2,7 @@ module MainTest exposing (suite)
 
 import Array exposing (Array)
 import Bitwise
+import Bytes
 import Bytes.Encode as BytesEncode
 import Expect
 import Json.Decode as Decode
@@ -215,6 +216,76 @@ withPhaseRows phase rows condition model =
             , beats = 3000
             }
     }
+
+
+replayImage : Int -> List Int
+replayImage marker =
+    List.repeat marker 0
+        ++ [ 0x80 ]
+        ++ List.repeat (383 - marker) 0
+
+
+replayRow : Int -> List Int
+replayRow marker =
+    [ 0x1D, 0x2A, 0x30, 0x01 ]
+        ++ replayImage marker
+        ++ [ 0x1D, 0x2F, 0x00 ]
+
+
+replayMeasurement : Int -> Int -> List Int
+replayMeasurement marker textByte =
+    [ 0x1B, 0x40, 0x12, 0x41, 0x00, 0x1B, 0x40 ]
+        ++ replayRow marker
+        ++ replayRow marker
+        ++ [ 0x1D, 0x2F, 0x00, 0x1B, 0x40, textByte, 0x00, 0x0A ]
+
+
+replayM1 : List Int
+replayM1 =
+    replayMeasurement 10 0x41
+
+
+replayM2 : List Int
+replayM2 =
+    replayMeasurement 20 0x42
+
+
+replayM3 : List Int
+replayM3 =
+    replayMeasurement 30 0x43
+
+
+replayAllEncoded : Bytes.Bytes
+replayAllEncoded =
+    BytesEncode.encode
+        (BytesEncode.sequence
+            (List.map BytesEncode.unsignedInt8 (replayM1 ++ replayM2 ++ replayM3))
+        )
+
+
+finishPlayback : Model -> Model
+finishPlayback model =
+    finishPlaybackHelp 1000 model
+
+
+finishPlaybackHelp : Int -> Model -> Model
+finishPlaybackHelp remaining model =
+    if model.playing && remaining > 0 then
+        finishPlaybackHelp (remaining - 1) (step PlaybackTick model)
+
+    else
+        model
+
+
+loadReplay : Bytes.Bytes -> Model -> Model
+loadReplay bytes model =
+    finishPlayback (step (FileLoaded bytes) model)
+
+
+rowBytesList : Array Row -> List (List Int)
+rowBytesList rows =
+    Array.toList rows
+        |> List.map .bytes
 
 
 suite : Test
@@ -1459,4 +1530,119 @@ suite =
                     , ( endBeat dragged, endBeat keyedRight )
                     , ( endBeat keyedRight, endBeat keyedLeft )
                     )
+        , Test.test "3回分のファイルは最後の測定から再生し、前の測定へ切り替えられる" <|
+            \_ ->
+                let
+                    loaded =
+                        loadReplay replayAllEncoded startModel
+
+                    summary m =
+                        Maybe.map (\r -> ( Array.length r.measurements, r.index )) m.replay
+
+                    selected =
+                        Maybe.andThen (\r -> Array.get r.index r.measurements) loaded.replay
+
+                    second =
+                        finishPlayback (step (ReplayMeasurement 1) loaded)
+
+                    first =
+                        finishPlayback (step (ReplayMeasurement 0) second)
+                in
+                Expect.equal
+                    ( ( Just ( 3, 2 ), Just replayM3, [ replayImage 30, replayImage 30 ] )
+                    , ( Just ( 3, 1 ), [ replayImage 20, replayImage 20 ] )
+                    , ( Just ( 3, 0 ), [ replayImage 10, replayImage 10 ] )
+                    )
+                    ( ( summary loaded, selected, rowBytesList loaded.measurement.rows )
+                    , ( summary second, rowBytesList second.measurement.rows )
+                    , ( summary first, rowBytesList first.measurement.rows )
+                    )
+        , Test.test "ReplayMeasurement は範囲外・再生中・Connected ではモデルを変えない" <|
+            \_ ->
+                let
+                    loaded =
+                        loadReplay replayAllEncoded startModel
+
+                    playing =
+                        step (FileLoaded replayAllEncoded) loaded
+
+                    connectedModel =
+                        connected loaded
+                in
+                Expect.equal ( ( loaded, loaded ), ( playing, connectedModel ) )
+                    ( ( step (ReplayMeasurement 3) loaded, step (ReplayMeasurement -1) loaded )
+                    , ( step (ReplayMeasurement 1) playing, step (ReplayMeasurement 1) connectedModel )
+                    )
+        , Test.test "測定を切り替えると7振動表示と両方の測定線が消える" <|
+            \_ ->
+                let
+                    loaded =
+                        loadReplay replayAllEncoded startModel
+
+                    base =
+                        withPhaseRows (Ended Completed) sevenRows sevenCondition loaded
+
+                    onWithLines =
+                        base
+                            |> createLine 100 100 200 100
+                            |> step ToggleSevenBeat
+                            |> createLine 100 200 300 200
+
+                    switched =
+                        step (ReplayMeasurement 1) onWithLines
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (onWithLines.sevenBeat /= Nothing)
+                    , \_ ->
+                        Expect.equal True
+                            (not (List.isEmpty onWithLines.rateLines) || not (List.isEmpty onWithLines.otherRateLines))
+                    , \_ -> Expect.equal Nothing switched.sevenBeat
+                    , \_ -> Expect.equal [] switched.rateLines
+                    , \_ -> Expect.equal [] switched.otherRateLines
+                    , \_ -> Expect.equal Nothing switched.selectedRateLineId
+                    , \_ -> Expect.equal True switched.playing
+                    , \_ -> Expect.equal (Just 1) (Maybe.map .index switched.replay)
+                    ]
+                    ()
+        , Test.test "リセットで再生の選択が消え、待機だけでは残り、最初の行で消える" <|
+            \_ ->
+                let
+                    loaded =
+                        loadReplay replayAllEncoded startModel
+
+                    reset =
+                        step ResetPressed loaded
+
+                    waiting =
+                        loaded
+                            |> step WaitPressed
+                            |> step (FromJs (ConnectionState "connected" Nothing))
+
+                    afterRow =
+                        step (FromJs (Bytes rowBytes)) waiting
+                in
+                Expect.equal ( Nothing, True, Nothing )
+                    ( reset.replay, waiting.replay /= Nothing, afterRow.replay )
+        , Test.test "行のないファイルではreplayがNothingで、今までどおり終わる" <|
+            \_ ->
+                let
+                    loaded =
+                        loadReplay replayAllEncoded startModel
+
+                    rowless =
+                        BytesEncode.encode (BytesEncode.sequence [ BytesEncode.unsignedInt8 0x1D ])
+
+                    started =
+                        step (FileLoaded rowless) loaded
+
+                    finished =
+                        finishPlayback started
+                in
+                Expect.all
+                    [ \_ -> Expect.equal Nothing started.replay
+                    , \_ -> Expect.equal Nothing finished.replay
+                    , \_ -> Expect.equal False finished.playing
+                    , \_ -> Expect.equal loaded.measurement.rows finished.measurement.rows
+                    ]
+                    ()
         ]

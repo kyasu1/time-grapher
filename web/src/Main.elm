@@ -28,6 +28,7 @@ import Msg exposing (ConnectDialog, DragState(..), Msg(..), SaveDialog)
 import Ports exposing (FromJs(..))
 import Protocol
 import RateLine
+import Replay
 import Settings
 import SevenBeat
 import Task
@@ -49,6 +50,7 @@ type alias Model =
     , rateLines : List RateLine
     , otherRateLines : List RateLine
     , sevenBeat : Maybe (Array Row)
+    , replay : Maybe { measurements : Array (List Int), index : Int }
     , selectedRateLineId : Maybe Int
     , nextRateLineId : Int
     , nextMeasurementId : Int
@@ -133,6 +135,7 @@ initModel flags =
             , rateLines = []
             , otherRateLines = []
             , sevenBeat = Nothing
+            , replay = Nothing
             , selectedRateLineId = Nothing
             , nextRateLineId = 1
             , nextMeasurementId = 1
@@ -221,6 +224,25 @@ viewModel m =
         { checked = m.sevenBeat /= Nothing
         , enabled = canToggleSevenBeat m
         }
+    , replay =
+        case m.replay of
+            Just replay ->
+                let
+                    count =
+                        Array.length replay.measurements
+                in
+                if count < 2 then
+                    Nothing
+
+                else
+                    Just
+                        { index = replay.index
+                        , count = count
+                        , enabled = replayAllowed m
+                        }
+
+            Nothing ->
+                Nothing
     , settings = m.settings
     , rateLines = m.rateLines
     , selectedRateLineId = m.selectedRateLineId
@@ -454,6 +476,9 @@ update msg model =
 
         FileLoaded bytes ->
             startReplay bytes model
+
+        ReplayMeasurement index ->
+            replayMeasurement index model
 
         PlaybackTick ->
             playbackTick model
@@ -850,6 +875,7 @@ resetModel model =
         , rateLines = []
         , otherRateLines = []
         , sevenBeat = Nothing
+        , replay = Nothing
         , selectedRateLineId = Nothing
         , dragState = NotDragging
         , startTime = Nothing
@@ -1241,6 +1267,12 @@ applyEventToModel event model cmds =
                                 , rateLines = []
                                 , otherRateLines = []
                                 , sevenBeat = Nothing
+                                , replay =
+                                    if model.playing then
+                                        model.replay
+
+                                    else
+                                        Nothing
                                 , selectedRateLineId = Nothing
                                 , startTime = Nothing
                                 , lastDataTime = Nothing
@@ -1480,38 +1512,104 @@ finishReplay model =
             ( { model | playing = False, playbackQueue = [], stale = False }, Cmd.none )
 
 
+replayAllowed : Model -> Bool
+replayAllowed model =
+    not model.playing
+        && (model.connection == Disconnected || model.connection == Unsupported)
+
+
+replayMeasurement : Int -> Model -> ( Model, Cmd Msg )
+replayMeasurement index model =
+    if not (replayAllowed model) then
+        ( model, Cmd.none )
+
+    else
+        case model.replay of
+            Nothing ->
+                ( model, Cmd.none )
+
+            Just replay ->
+                if index < 0 || index >= Array.length replay.measurements then
+                    ( model, Cmd.none )
+
+                else
+                    case Array.get index replay.measurements of
+                        Just bytes ->
+                            beginReplay bytes
+                                { model | replay = Just { replay | index = index } }
+
+                        Nothing ->
+                            ( model, Cmd.none )
+
+
 startReplay : Bytes.Bytes -> Model -> ( Model, Cmd Msg )
 startReplay bytes model =
-    if model.playing || (model.connection /= Disconnected && model.connection /= Unsupported) then
+    if not (replayAllowed model) then
         ( model, Cmd.none )
 
     else
         let
-            chunks =
-                chunksOf 3900 (bytesToList bytes)
+            rawBytes =
+                bytesToList bytes
+
+            measurements =
+                Replay.split rawBytes
         in
-        ( { model
-            | measurement = Measurement.arm model.measurement
-            , parser = Protocol.reset model.parser
-            , rateLines = []
-            , otherRateLines = []
-            , sevenBeat = Nothing
-            , selectedRateLineId = Nothing
-            , playbackQueue = chunks
-            , playing = True
-            , stale = False
-            , startTime = Nothing
-            , lastDataTime = Nothing
-            , currentMeasurementId = 0
-            , dragState = NotDragging
-            , finishNotice = Nothing
-            , notice = Nothing
-            , pendingArm = False
-            , pendingWarnings = []
-            , connectDialog = Nothing
-          }
-        , Ports.toJs (Ports.encodeSetDocumentTitle (tabTitle model.title))
-        )
+        case measurements of
+            [] ->
+                beginReplay rawBytes { model | replay = Nothing }
+
+            _ ->
+                let
+                    array =
+                        Array.fromList measurements
+
+                    index =
+                        Array.length array - 1
+                in
+                case Array.get index array of
+                    Just measurementBytes ->
+                        beginReplay measurementBytes
+                            { model
+                                | replay =
+                                    Just
+                                        { measurements = array
+                                        , index = index
+                                        }
+                            }
+
+                    Nothing ->
+                        beginReplay rawBytes { model | replay = Nothing }
+
+
+beginReplay : List Int -> Model -> ( Model, Cmd Msg )
+beginReplay bytes model =
+    let
+        chunks =
+            chunksOf 3900 bytes
+    in
+    ( { model
+        | measurement = Measurement.arm model.measurement
+        , parser = Protocol.reset model.parser
+        , rateLines = []
+        , otherRateLines = []
+        , sevenBeat = Nothing
+        , selectedRateLineId = Nothing
+        , playbackQueue = chunks
+        , playing = True
+        , stale = False
+        , startTime = Nothing
+        , lastDataTime = Nothing
+        , currentMeasurementId = 0
+        , dragState = NotDragging
+        , finishNotice = Nothing
+        , notice = Nothing
+        , pendingArm = False
+        , pendingWarnings = []
+        , connectDialog = Nothing
+      }
+    , Ports.toJs (Ports.encodeSetDocumentTitle (tabTitle model.title))
+    )
 
 
 pointerDown : Float -> Float -> Model -> ( Model, Cmd Msg )

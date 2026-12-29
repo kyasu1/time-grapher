@@ -27,6 +27,7 @@ type alias ViewModel =
     , measurement : Measurement
     , graphMeasurement : Measurement
     , sevenBeat : { checked : Bool, enabled : Bool }
+    , replay : Maybe { index : Int, count : Int, enabled : Bool }
     , settings : Settings
     , rateLines : List RateLine
     , selectedRateLineId : Maybe Int
@@ -1050,8 +1051,45 @@ toolsView model =
         , checkLabel "測定線" model.settings.showRateLines True ToggleShowRateLines
         , checkLabel "自動スクロール" model.settings.autoScroll True ToggleAutoScroll
         , checkLabel "7振動で表示" model.sevenBeat.checked model.sevenBeat.enabled ToggleSevenBeat
+        , replayNavView model.replay
         ]
         )
+
+
+replayNavView : Maybe { index : Int, count : Int, enabled : Bool } -> Html.Html Msg
+replayNavView maybeReplay =
+    case maybeReplay of
+        Nothing ->
+            Html.text ""
+
+        Just replay ->
+            Html.span [ Attr.class "replay-nav" ]
+                [ Html.button
+                    [ Attr.type_ "button"
+                    , Attr.class "plain"
+                    , Attr.disabled (not replay.enabled || replay.index <= 0)
+                    , Events.onClick (ReplayMeasurement (replay.index - 1))
+                    ]
+                    [ Html.text "前の測定" ]
+                , Html.span
+                    [ Attr.id "replay-position"
+                    , Attr.class "replay-position"
+                    ]
+                    [ Html.text
+                        (String.fromInt replay.count
+                            ++ "回中"
+                            ++ String.fromInt (replay.index + 1)
+                            ++ "回目"
+                        )
+                    ]
+                , Html.button
+                    [ Attr.type_ "button"
+                    , Attr.class "plain"
+                    , Attr.disabled (not replay.enabled || replay.index >= replay.count - 1)
+                    , Events.onClick (ReplayMeasurement (replay.index + 1))
+                    ]
+                    [ Html.text "次の測定" ]
+                ]
 
 
 radioOption : String -> String -> Bool -> Msg -> Html.Html Msg

@@ -583,6 +583,24 @@ button:disabled {
   color: #55636f;
 }
 
+.replay-nav {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.replay-position {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.replay-nav .plain:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .seg {
   display: inline-flex;
   align-items: center;
